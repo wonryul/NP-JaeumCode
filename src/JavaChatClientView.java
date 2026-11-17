@@ -1,4 +1,5 @@
 //JavaChatClientView.java
+import java.awt.EventQueue;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.io.DataInputStream;
@@ -120,12 +121,16 @@ public class JavaChatClientView extends JFrame {
 		public void actionPerformed(ActionEvent e) {
 			// Send button을 누르거나 메시지 입력하고 Enter key 치면
 			if (e.getSource() == btnSend || e.getSource() == txtInput) {
-				String msg = null;
-				msg = String.format("[%s] %s\n", UserName, txtInput.getText());
+				String input = txtInput.getText().trim();
+				if (input.isEmpty()) {
+					AppendText("메시지 또는 명령어를 입력해 주세요.\n");
+					return;
+				}
+				String msg = String.format("[%s] %s\n", UserName, input);
 				SendMessage(msg);
 				txtInput.setText(""); // 메세지를 보내고 나면 메세지 쓰는창을 비운다.
 				txtInput.requestFocus(); // 메세지를 보내고 커서를 다시 텍스트 필드로 위치시킨다
-				if (msg.contains("/exit")) // 종료 처리
+				if (input.equals("/exit")) // /exit 명령만 프로그램 종료. /ROOM_LEAVE는 접속 유지
 					System.exit(0);
 				// 지금은 system.exit로 창까지 닫았으나(이 방법은 테스트용으로 쓰는 것은 괜찮으나), 
 				// 실무적으로는 소켓만 닫고(단톡방 퇴장) GUI는 사용자가 닫게 하거나,
@@ -136,8 +141,12 @@ public class JavaChatClientView extends JFrame {
 
     // 화면에 출력
     public void AppendText(String msg) {
-        textArea.append(msg);
-        textArea.setCaretPosition(textArea.getText().length());
+        EventQueue.invokeLater(new Runnable() {
+            public void run() {
+                textArea.append(msg);
+                textArea.setCaretPosition(textArea.getText().length());
+            }
+        }); // 네트워크 수신 스레드의 화면 갱신을 EDT에 요청
     }
 
 
