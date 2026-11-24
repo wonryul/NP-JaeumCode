@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Collections;
 import java.util.Vector;
 
 import javax.swing.JButton;
@@ -150,6 +151,41 @@ public class JavaChatServer extends JFrame {
     	public GameRoom(String roomID, String roomName) {		
     		this.roomID = roomID;
     		this.roomName = roomName;
+    	}
+    	
+    	public static Vector<Card> createDeck() {
+    	    // 배열과 목록 선언부터 Collections.shuffle(deck)까지 옮기기
+    	    // 생성 중에 넣었던 출력문은 제외
+    		Vector<Card> deck = new Vector<>();
+
+    		String[] consonants = { "ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ" };
+    		String[] colors = { "BLACK", "WHITE" };
+    		
+    		Vector<String> cardIds = new Vector<>();
+    		
+    		for(int i = 1; i < 31; i++) {
+    			
+    			cardIds.add("C" + i);
+    		}
+    		Collections.shuffle(cardIds);
+    		
+    		for (int i = 0; i < consonants.length * colors.length; i++) {
+    		    int consonantIndex = i / colors.length;
+    		    int colorIndex = i % colors.length;
+    		    
+    		    Card card = new Card(cardIds.get(i), consonants[consonantIndex], colors[colorIndex]);
+    		    deck.add(card);
+    		}
+    		
+    		Card blackJoker = new Card(cardIds.get(28), "JOKER", "BLACK");
+    		Card whiteJoker = new Card(cardIds.get(29), "JOKER", "WHITE");
+    		
+    	    deck.add(blackJoker);
+    	    deck.add(whiteJoker);
+    		
+    	    Collections.shuffle(deck);
+    		
+    	    return deck;
     	}
     }
     
