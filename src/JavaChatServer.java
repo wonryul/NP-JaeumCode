@@ -37,6 +37,7 @@ public class JavaChatServer extends JFrame {
 
     private Vector<GameRoom> rooms = new Vector<>();
     private static final int ROOM_CAPACITY = 2; // 우선 2인 게임 기준
+    private static final int INITIAL_CARD_COUNT = 6; // 팀원 카드 테스트와 동일한 초기 배분 수
     private int nextRoomNumber = 1;
     private synchronized String issueRoomID() {
         return "Room" + nextRoomNumber++;
@@ -142,17 +143,35 @@ public class JavaChatServer extends JFrame {
         }); // 수신 스레드에서 요청한 화면 갱신은 EDT에서 실행
     }
 
+    // 참가자의 접속 정보와 카드 정보를 함께 보관한다.
+    class GamePlayer {
+        String playerId;
+        UserService user;
+        Vector<Card> hand = new Vector<>();
+        Vector<Card> unplacedJokers = new Vector<>(); // 위치 선택 기능 연결 전까지 따로 보관
+        Card drawnCard = null; // 새로 가져온 카드는 아직 기존 패에 넣지 않는다.
+
+        public GamePlayer(String playerId, UserService user) {
+            this.playerId = playerId;
+            this.user = user;
+        }
+    }
+
     class GameRoom {
-    	
-    	private String roomID;
-    	private String roomName;
-    	private Vector<UserService> roomMembers = new Vector<>();
-    	
-    	public GameRoom(String roomID, String roomName) {		
-    		this.roomID = roomID;
-    		this.roomName = roomName;
-    	}
-    	
+        private String roomID;
+        private String roomName;
+        private Vector<UserService> roomMembers = new Vector<>();
+        String gameState = "WAITING"; // WAITING: 대기, PLAYING: 배분 후 첫 카드 가져오기까지
+        Vector<GamePlayer> gamePlayers = new Vector<>();
+        Vector<Card> deck = new Vector<>();
+        String turnPlayerId = "";
+        String turnPhase = "NONE"; // NONE, WAIT_DRAW, DRAW_DONE
+
+        public GameRoom(String roomID, String roomName) {
+            this.roomID = roomID;
+            this.roomName = roomName;
+        }
+
     	public static Vector<Card> createDeck() {
     	    // 배열과 목록 선언부터 Collections.shuffle(deck)까지 옮기기
     	    // 생성 중에 넣었던 출력문은 제외
@@ -187,8 +206,26 @@ public class JavaChatServer extends JFrame {
     		
     	    return deck;
     	}
+
+        // 방 퇴장 처리의 synchronized (rooms) 안에서 호출한다.
+        public void ResetGameData() {
+            deck.clear();
+            for (int i = 0; i < gamePlayers.size(); i++) {
+                GamePlayer player = gamePlayers.get(i);
+                player.hand.clear();
+                player.unplacedJokers.clear();
+                player.drawnCard = null;
+            }
+            gamePlayers.clear();
+            turnPlayerId = "";
+            turnPhase = "NONE";
+            gameState = "WAITING";
+            for (int i = 0; i < roomMembers.size(); i++) {
+                roomMembers.get(i).ready = false;
+            }
+        }
     }
-    
+
     class UserService extends Thread {
     	
         private InputStream is;
@@ -308,8 +345,13 @@ public class JavaChatServer extends JFrame {
                 } else {
                     for (int i = 0; i < rooms.size(); i++) {
                         GameRoom room = rooms.get(i);
+                        String stateName = "대기 중";
+                        if (room.gameState.equals("PLAYING")) {
+                            stateName = "게임 진행 중";
+                        }
                         roomList += room.roomID + " | 방 이름: " + room.roomName
-                        		+ " | 인원: " + room.roomMembers.size() + "/" + ROOM_CAPACITY + "명\n";
+                                + " | 인원: " + room.roomMembers.size() + "/" + ROOM_CAPACITY + "명"
+                                + " | 상태: " + stateName + "\n";
                     }
                 }
             }
@@ -320,9 +362,17 @@ public class JavaChatServer extends JFrame {
             GameRoom room;
             int readyCount = 0;
             boolean allReady = false;
+            boolean gameInProgress = false;
+            String errorMessage = "";
             synchronized (rooms) {
                 room = currentRoom;
-                if (room != null && !loggedOut) {
+                if (loggedOut) return;
+                if (room == null) {
+                    errorMessage = "[로비] 방에 입장한 뒤 준비 상태를 변경해 주세요.\n";
+                } else if (!room.gameState.equals("WAITING")) {
+                    gameInProgress = true;
+                    errorMessage = "[" + room.roomID + "] 게임 진행 중에는 준비 상태를 변경할 수 없습니다.\n";
+                } else {
                     ready = isReady;
                     for (int i = 0; i < room.roomMembers.size(); i++) {
                         if (room.roomMembers.get(i).ready) {
@@ -333,62 +383,209 @@ public class JavaChatServer extends JFrame {
                             && readyCount == ROOM_CAPACITY;
                 }
             }
-            if (room == null) {
-                WriteOne("[로비] 방에 입장한 뒤 준비 상태를 변경해 주세요.\n");
+            if (!errorMessage.isEmpty()) {
+                if (gameInProgress) WriteOne("/ERROR READY GAME_IN_PROGRESS\n");
+                WriteOne(errorMessage);
                 return;
             }
             String message = "[" + room.roomID + "] " + UserName + "님이 ";
-		            if (isReady) {
-		                message += "준비하셨습니다.";
-		            } else {
-		                message += "준비를 취소하셨습니다.";
-		            }
-		            message += " (준비 " + readyCount + "/" + ROOM_CAPACITY + ")\n";
+            if (isReady) {
+                message += "준비하셨습니다.";
+            } else {
+                message += "준비를 취소하셨습니다.";
+            }
+            message += " (준비 " + readyCount + "/" + ROOM_CAPACITY + ")\n";
             WriteRoom(room, message);
             if (allReady) {
-                WriteRoom(room, "[" + room.roomID + "] 모든 참가자가 준비되었습니다. 게임 시작 조건을 충족했습니다.\n");
+                StartGame(room);
             }
         }
-        
-        public void LeaveRoom(boolean notifySelf) {
-            GameRoom leftRoom;
-            boolean roomRemoved = false;
-            synchronized (rooms) {
-                leftRoom = currentRoom;
-                if (leftRoom != null) {
-                    leftRoom.roomMembers.removeElement(this);
-                    ready = false;
-                    currentRoom = null; // 소켓은 유지하고 소속 방만 비워 로비 상태로 복귀
-                    for (int i = 0; i < leftRoom.roomMembers.size(); i++) {
-                        leftRoom.roomMembers.get(i).ready = false;
+
+        public GamePlayer FindPlayer(GameRoom room, UserService user) {
+            for (int i = 0; i < room.gamePlayers.size(); i++) {
+                GamePlayer player = room.gamePlayers.get(i);
+                if (player.user == user) return player;
+            }
+            return null;
+        }
+
+        // 전원 준비 확인과 상태 변경을 묶어 같은 방이 두 번 시작하지 않게 한다.
+        public void StartGame(GameRoom room) {
+            if (room == null) return;
+            synchronized (room) {
+                Vector<GamePlayer> players;
+                GamePlayer firstPlayer;
+                synchronized (rooms) {
+                    if (currentRoom != room || loggedOut) return;
+                    if (!room.gameState.equals("WAITING")) return;
+                    if (room.roomMembers.size() != ROOM_CAPACITY) return;
+                    for (int i = 0; i < room.roomMembers.size(); i++) {
+                        UserService user = room.roomMembers.get(i);
+                        if (!user.ready || user.loggedOut) return;
                     }
-                    
-                    if (leftRoom.roomMembers.isEmpty()) {
-                        rooms.removeElement(leftRoom);
-                        roomRemoved = true;
+                    room.gamePlayers.clear();
+                    for (int i = 0; i < room.roomMembers.size(); i++) {
+                        room.gamePlayers.add(new GamePlayer("P" + (i + 1), room.roomMembers.get(i)));
+                    }
+                    room.deck = GameRoom.createDeck();
+                    CardTest.dealInitialCards(room.deck, room.gamePlayers.get(0).hand,
+                            room.gamePlayers.get(1).hand, INITIAL_CARD_COUNT);
+                    for (int i = 0; i < room.gamePlayers.size(); i++) {
+                        GamePlayer player = room.gamePlayers.get(i);
+                        Vector<Card> normalCards = new Vector<>();
+                        CardTest.prepareInitialHand(player.hand, normalCards, player.unplacedJokers);
+                        player.hand = normalCards;
+                    }
+                    int firstIndex = (int) (Math.random() * room.gamePlayers.size());
+                    firstPlayer = room.gamePlayers.get(firstIndex);
+                    room.turnPlayerId = firstPlayer.playerId;
+                    room.turnPhase = "WAIT_DRAW";
+                    room.gameState = "PLAYING";
+                    players = new Vector<>(room.gamePlayers);
+                }
+                WriteRoom(room, "[" + room.roomID
+                        + "] 모든 참가자가 준비되어 카드를 배분했습니다.\n");
+                WriteRoom(room, "[" + room.roomID
+                        + "] 현재는 초기 배분과 첫 카드 가져오기 연결 단계입니다. 조커 배치와 추리 및 차례 전환은 아직 연결하지 않았습니다.\n");
+                for (int i = 0; i < players.size(); i++) {
+                    GamePlayer player = players.get(i);
+                    player.user.WriteOne("/GAME_START " + room.roomID + " " + player.playerId
+                            + " " + players.size() + " " + INITIAL_CARD_COUNT + "\n");
+                    player.user.WriteOne("[" + room.roomID + "] 이번 판의 참가자 ID는 "
+                            + player.playerId + "입니다.\n");
+                }
+                for (int i = 0; i < players.size(); i++) {
+                    GamePlayer player = players.get(i);
+                    WriteRoom(room, "/PLAYER " + room.roomID + " " + player.playerId
+                            + " " + player.user.UserName + "\n");
+                    for (int j = 0; j < player.hand.size(); j++) {
+                        WriteOwnCard(room, player, player.hand.get(j), "HAND", j + 1);
+                    }
+                    for (int j = 0; j < player.unplacedJokers.size(); j++) {
+                        WriteOwnCard(room, player, player.unplacedJokers.get(j), "UNPLACED", 0);
+                    }
+                    player.user.WriteOne("[" + room.roomID + "] 초기 카드 " + INITIAL_CARD_COUNT
+                            + "장: 일반 " + player.hand.size() + "장, 배치 전 조커 "
+                            + player.unplacedJokers.size() + "장. 상대 패는 배치 기능 연결 후 공개합니다.\n");
+                }
+                WriteRoom(room, "/DECK_COUNT " + room.roomID + " " + room.deck.size() + "\n");
+                WriteRoom(room, "/TURN " + room.roomID + " " + room.turnPlayerId + " WAIT_DRAW\n");
+                WriteRoom(room, "[" + room.roomID + "] 첫 차례는 " + firstPlayer.user.UserName
+                        + "님(" + firstPlayer.playerId + ")입니다. /DRAW로 카드 한 장을 가져올 수 있습니다.\n");
+                AppendText("[" + room.roomID + "] 방 상태: WAITING -> PLAYING (초기 배분 완료)");
+            }
+        }
+
+        // 실제 카드 정보는 카드 주인에게만 보낸다. 상대 패 공개는 배치 기능과 함께 연결한다.
+        public void WriteOwnCard(GameRoom room, GamePlayer player, Card card, String place, int slot) {
+            int opened = 0;
+            if (card.isOpened()) opened = 1;
+            player.user.WriteOne("/CARD " + room.roomID + " " + player.playerId + " "
+                    + card.getCardId() + " " + card.getColor() + " " + card.getConsonant()
+                    + " " + opened + " " + place + " " + slot + "\n");
+        }
+
+        public void RequestDraw() {
+            GameRoom room;
+            synchronized (rooms) {
+                room = currentRoom;
+            }
+            if (room == null) {
+                WriteOne("/ERROR DRAW NOT_IN_ROOM\n");
+                WriteOne("[로비] 방에 입장한 뒤 요청해 주세요.\n");
+                return;
+            }
+            synchronized (room) {
+                String errorCode = "";
+                String errorMessage = "";
+                GamePlayer player;
+                synchronized (rooms) {
+                    if (loggedOut || currentRoom != room) return;
+                    player = FindPlayer(room, this);
+                    if (!room.gameState.equals("PLAYING")) {
+                        errorCode = "GAME_NOT_STARTED";
+                        errorMessage = "두 명 모두 준비한 뒤 요청해 주세요.";
+                    } else if (player == null) {
+                        errorCode = "NOT_A_PLAYER";
+                        errorMessage = "이번 판의 참가자가 아닙니다.";
+                    } else if (!room.turnPlayerId.equals(player.playerId)) {
+                        errorCode = "NOT_YOUR_TURN";
+                        errorMessage = "본인의 차례에만 요청할 수 있습니다.";
+                    } else if (!room.turnPhase.equals("WAIT_DRAW")) {
+                        errorCode = "ALREADY_DRAWN";
+                        errorMessage = "이번 차례에 이미 카드를 가져왔습니다.";
+                    } else {
+                        Card card = CardTest.takeCard(room.deck);
+                        if (card == null) {
+                            errorCode = "DECK_EMPTY";
+                            errorMessage = "남은 카드가 없습니다.";
+                        } else {
+                            player.drawnCard = card;
+                            room.turnPhase = "DRAW_DONE";
+                        }
                     }
                 }
+                if (!errorCode.isEmpty()) {
+                    WriteOne("/ERROR DRAW " + errorCode + "\n");
+                    WriteOne("[" + room.roomID + "] " + errorMessage + "\n");
+                    return;
+                }
+                WriteOwnCard(room, player, player.drawnCard, "DRAWN", 0);
+                WriteOne("[" + room.roomID
+                        + "] 카드 한 장을 가져왔습니다. 새 카드는 기존 패와 별도로 보관합니다.\n");
+                WriteRoom(room, "/DECK_COUNT " + room.roomID + " " + room.deck.size() + "\n");
+                WriteRoom(room, "/TURN " + room.roomID + " " + room.turnPlayerId + " DRAW_DONE\n");
+                AppendText("[" + room.roomID + "] " + UserName + "의 카드 한 장 가져오기 완료");
+            }
+        }
+
+        public void LeaveRoom(boolean notifySelf) {
+            GameRoom leftRoom;
+            synchronized (rooms) {
+                leftRoom = currentRoom;
             }
             if (leftRoom == null) {
                 if (notifySelf) WriteOne("[로비] 현재 입장한 방이 없습니다.\n");
                 return;
             }
-            String message = "[" + leftRoom.roomID + "] " + UserName + "님이 "
-                    + leftRoom.roomID + "에서 퇴장하셨습니다.";
-                    if (notifySelf) {
-                        message += "\n";
-                    } else {
-                        message += " (접속 종료)\n";
+            synchronized (leftRoom) {
+                boolean roomRemoved = false;
+                boolean gameStopped;
+                synchronized (rooms) {
+                    if (currentRoom != leftRoom) return;
+                    gameStopped = !leftRoom.gameState.equals("WAITING");
+                    leftRoom.roomMembers.removeElement(this);
+                    ready = false;
+                    currentRoom = null;
+                    leftRoom.ResetGameData();
+                    if (leftRoom.roomMembers.isEmpty()) {
+                        rooms.removeElement(leftRoom);
+                        roomRemoved = true;
                     }
-            WriteRoom(leftRoom, message + "[" + leftRoom.roomID
-                    + "] 참가자 변경으로 준비 상태를 초기화했습니다.\n"); // 해당 방에 남아 있는 사람에게만 알림
-            AppendText(message.trim());
-            if (notifySelf) {
-                WriteOne("[로비] " + leftRoom.roomID + "에서 퇴장했습니다. 서버 접속은 유지됩니다.\n");
+                }
+                String message = "[" + leftRoom.roomID + "] " + UserName + "님이 "
+                        + leftRoom.roomID + "에서 퇴장하셨습니다.";
+                if (notifySelf) {
+                    message += "\n";
+                } else {
+                    message += " (접속 종료)\n";
+                }
+                String roomMessage = message;
+                if (gameStopped) {
+                    roomMessage += "[" + leftRoom.roomID
+                            + "] 참가자 퇴장으로 진행을 중단하고 대기 상태로 돌아갑니다.\n";
+                    AppendText("[" + leftRoom.roomID + "] 방 상태: WAITING (참가자 퇴장)");
+                }
+                roomMessage += "[" + leftRoom.roomID + "] 참가자 변경으로 준비 상태를 초기화했습니다.\n";
+                WriteRoom(leftRoom, roomMessage);
+                AppendText(message.trim());
+                if (notifySelf) {
+                    WriteOne("[로비] " + leftRoom.roomID + "에서 퇴장했습니다. 서버 접속은 유지됩니다.\n");
+                }
+                if (roomRemoved) AppendText("빈 방 " + leftRoom.roomID + "을 삭제했습니다.");
             }
-            if (roomRemoved) AppendText("빈 방 " + leftRoom.roomID + "을 삭제했습니다.");
         }
-        
+
         public void run() {
 
             while (!loggedOut) {
@@ -485,12 +682,17 @@ public class JavaChatServer extends JFrame {
                             GameRoom enteredRoom = null;
                             boolean alreadyInRoom;
                             boolean roomFull = false;
+                            boolean gameInProgress = false;
                             synchronized (rooms) {
                                 alreadyInRoom = currentRoom != null;
                                 if (!alreadyInRoom && !loggedOut) {
                                     for (int i = 0; i < rooms.size(); i++) {
                                         GameRoom targetRoom = rooms.get(i);
                                         if (args[2].equals(targetRoom.roomID)) {
+                                            if (!targetRoom.gameState.equals("WAITING")) {
+                                                gameInProgress = true;
+                                                break;
+                                            }
                                             if (targetRoom.roomMembers.size() >= ROOM_CAPACITY) {
                                                 roomFull = true;
                                                 break;
@@ -508,6 +710,9 @@ public class JavaChatServer extends JFrame {
                             }
                             if (alreadyInRoom) {
                                 WriteOne("이미 방에 입장해 있습니다. /ROOM_LEAVE로 먼저 나가 주세요.\n");
+                            } else if (gameInProgress) {
+                                WriteOne("/ERROR ROOM_ENTER GAME_IN_PROGRESS\n");
+                                WriteOne("입장 실패: " + args[2] + " 방은 게임 진행 중입니다.\n");
                             } else if (roomFull) {
                                 WriteOne("입장 실패: " + args[2] + " 방의 정원이 찼습니다. (정원 "
                                         + ROOM_CAPACITY + "명)\n");
@@ -536,6 +741,14 @@ public class JavaChatServer extends JFrame {
                             ChangeReady(args[2].equals("1"));
                             break;
 
+                        case "/DRAW":
+                            if (args.length != 2) {
+                                WriteOne("/ERROR DRAW BAD_FORMAT\n");
+                                break;
+                            }
+                            RequestDraw();
+                            break;
+
                         case "/ROOM_LEAVE":
                             LeaveRoom(true);
                             break;
@@ -543,7 +756,7 @@ public class JavaChatServer extends JFrame {
                             
                         default: // 일반 메시지 처리
                             if (args[1].startsWith("/")) {
-                                WriteOne("알 수 없는 명령어입니다. /ROOM_LIST, /ROOM_CREATE, /ROOM_ENTER, /ROOM_LEAVE를 확인해 주세요.\n");
+                                WriteOne("알 수 없는 명령어입니다. /ROOM_LIST, /ROOM_CREATE, /ROOM_ENTER, /ROOM_LEAVE, /READY, /DRAW를 확인해 주세요.\n");
                             } else {
                                 WriteRoom(msg + "\n"); // 현재 방의 참가자에게만 전송
                             }

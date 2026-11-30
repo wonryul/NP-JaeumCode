@@ -119,7 +119,7 @@ public class CardTest {
 		dealInitialCards(deck, player1Hand, player2Hand, count);
 		
 		prepareInitialHand(player1Hand, player1NormalCards, player1UnplacedJokers);
-		prepareInitialHand(player1Hand, player2NormalCards, player2UnplacedJokers);
+		prepareInitialHand(player2Hand, player2NormalCards, player2UnplacedJokers);
 		
 		System.out.println(player1NormalCards.size() + player1UnplacedJokers.size());
 		System.out.println(player2NormalCards.size() + player2UnplacedJokers.size());
