@@ -1,170 +1,415 @@
-//JavaChatClientView.java
 import java.awt.EventQueue;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.Socket;
-
-import javax.swing.JButton;
+import java.util.Vector;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
-import javax.swing.JTextField;
-import javax.swing.SwingConstants;
-import javax.swing.border.EmptyBorder;
+import javax.swing.JOptionPane;
 
+
+// 화면 배치는 GamePanel에서 맡고 여기에서는 받은 정보를 보관한다.
 public class JavaChatClientView extends JFrame {
-    private JPanel contentPane;
-    private JTextField txtInput;
-    private String UserName;
-    private JButton btnSend;
-    private JTextArea textArea;
-    private static final int BUF_LEN = 128; // Windows 처럼 BUF_LEN 을 정의
-    private Socket socket; // 연결소켓
-    private InputStream is;
-    private OutputStream os;
+    private static final long serialVersionUID = 1L;
+    final String UserName;
+    private final String address;
+    private final int port;
+    private final JavaChatClientMain login;
+    private Socket socket;
     private DataInputStream dis;
     private DataOutputStream dos;
-    private JLabel lblUserName;
+    private volatile boolean closing;
+    boolean connected;
+    boolean actionPending;
+    boolean roomListRequested;
+    final GamePanel gamePanel;
+    String roomId = "";
+    String roomName = "";
+    String roomState = "WAITING";
+    String ownPlayerId = "";
+    String turnPlayerId = "";
+    String turnPhase = "NONE";
+    String winnerId = "";
+    int capacity = 2;
+    int initialCardCount = 6;
+    int deckCount = -1;
+    boolean guessedCorrectly;
+    long displayDeadline;
+    String timerPlayer = "";
+    String selectedTarget = "";
+    String selectedPlacement = "";
+    String selectedConsonant = "";
+    int selectedSlot = -1;
+    final Vector<RoomMember> members = new Vector<>();
+    private final Vector<RoomMember> incomingMembers = new Vector<>();
+    final Vector<ScreenPlayer> players = new Vector<>();
+    final Vector<ScreenCard> cards = new Vector<>();
+    final Vector<Integer> validSlots = new Vector<>();
+    private final Vector<RoomChoice> roomChoices = new Vector<>();
 
-	/**
-	 * Create the frame.
-	 */
-	public JavaChatClientView(String username, String ip_addr, String port_no) {
-		setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-		setBounds(100, 100, 392, 462);
-		contentPane = new JPanel();
-		contentPane.setBorder(new EmptyBorder(5, 5, 5, 5));
-		setContentPane(contentPane);
-		contentPane.setLayout(null);
+    
+    public JavaChatClientView(String username, String ip, String portText) {
+        this(username, ip, portText, null, GuiAssets.screenHeight());
+    }
 
-		JScrollPane scrollPane = new JScrollPane();
-		scrollPane.setBounds(12, 10, 352, 340);
-		contentPane.add(scrollPane);
+    public JavaChatClientView(String username, String ip, String portText,
+            JavaChatClientMain loginFrame, int height) {
+        UserName = username;
+        address = ip;
+        port = Integer.parseInt(portText);
+        login = loginFrame;
+        setTitle("자음코드 · " + username);
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        setResizable(false);
+        gamePanel = new GamePanel(this, height);
+        setContentPane(gamePanel);
+        pack();
+        addWindowListener(new WindowAdapter() {
+            public void windowClosing(WindowEvent e) { requestClose(); }
+        });
+        new ConnectNetwork().start();
+    }
 
-		textArea = new JTextArea();
-		textArea.setEditable(false);
-		scrollPane.setViewportView(textArea);
-
-		txtInput = new JTextField();
-		txtInput.setBounds(91, 365, 185, 40);
-		contentPane.add(txtInput);
-		txtInput.setColumns(10);
-
-		btnSend = new JButton("Send");
-		btnSend.setBounds(288, 364, 76, 40);
-		contentPane.add(btnSend);
-		
-		lblUserName = new JLabel("Name");
-		lblUserName.setHorizontalAlignment(SwingConstants.CENTER);
-		lblUserName.setBounds(12, 364, 67, 40);
-		contentPane.add(lblUserName);
-		setVisible(true);
-	
-		AppendText("User " + username + " connecting " + ip_addr + " " + port_no + "\n");
-		UserName = username;
-		lblUserName.setText(username + ">");
-
-        try {
-            socket = new Socket(ip_addr, Integer.parseInt(port_no));
-            is = socket.getInputStream();
-            dis = new DataInputStream(is);
-            os = socket.getOutputStream();
-            dos = new DataOutputStream(os);
-
-            SendMessage("/login " + UserName);
-            ListenNetwork net = new ListenNetwork();
-            net.start();
-            Myaction action = new Myaction();
-            btnSend.addActionListener(action); 
-            txtInput.addActionListener(action);
-            txtInput.requestFocus();
-        } catch (NumberFormatException | IOException e) {
-            e.printStackTrace();
-            AppendText("connect error");
+    class ConnectNetwork extends Thread {
+        public void run() {
+            try {
+                socket = new Socket();
+                socket.connect(new InetSocketAddress(address, port), 4000);
+                dis = new DataInputStream(socket.getInputStream());
+                dos = new DataOutputStream(socket.getOutputStream());
+                dos.writeUTF("/login " + UserName);
+                dos.flush();
+                EventQueue.invokeLater(new Runnable() {
+                    public void run() {
+                        if (closing) return;
+                        connected = true;
+                        if (login != null) login.connected(JavaChatClientView.this);
+                        else {
+                            setLocationRelativeTo(null);
+                            setVisible(true);
+                        }
+                        gamePanel.setStatus("방을 만들거나 참가한 뒤 준비해 주세요.");
+                        gamePanel.refresh();
+                    }
+                });
+                new ListenNetwork().start();
+            } catch (IOException e) {
+                closeSocket();
+                EventQueue.invokeLater(new Runnable() {
+                    public void run() {
+                        gamePanel.stopTimer();
+                        dispose();
+                        if (login != null) login.connectionFailed("접속 실패: 서버와 포트를 확인해 주세요.");
+                        else JOptionPane.showMessageDialog(null, "서버에 접속하지 못했습니다.");
+                    }
+                });
+            }
         }
     }
 
-    // Server Message를 수신해서 화면에 표시
     class ListenNetwork extends Thread {
         public void run() {
-            while (true) {
+            while (!closing) {
                 try {
-                    // Use readUTF to read messages
-                    String msg = dis.readUTF();
-                    AppendText(msg);
+                    final String message = dis.readUTF();
+                    // 네트워크 스레드는 수신을 맡고 실제 화면 갱신은 invokeLater로 요청한다.
+                    EventQueue.invokeLater(new Runnable() {
+                        public void run() {
+                            if (closing) return;
+                            String[] lines = message.split("\\R");
+                            for (int i = 0; i < lines.length; i++) receiveLine(lines[i].trim());
+                            gamePanel.refresh();
+                        }
+                    });
                 } catch (IOException e) {
-                    AppendText("dis.read() error");
-                    try {
-                        dos.close();
-                        dis.close();
-                        socket.close();
-                        break;
-                    } catch (Exception ee) {
-                        break;
-                    }
+                    if (!closing) networkLost();
+                    break;
                 }
             }
         }
     }
 
-	// 메시지를 입력 후 Send 버튼 또는  keyboard enter key를 치면 서버로(다른 사용자에게) 전송
-	class Myaction implements ActionListener // 내부클래스로 액션 이벤트 처리 클래스
-	{
-		@Override
-		public void actionPerformed(ActionEvent e) {
-			// Send button을 누르거나 메시지 입력하고 Enter key 치면
-			if (e.getSource() == btnSend || e.getSource() == txtInput) {
-				String input = txtInput.getText().trim();
-				if (input.isEmpty()) {
-					AppendText("메시지 또는 명령어를 입력해 주세요.\n");
-					return;
-				}
-				String msg = String.format("[%s] %s\n", UserName, input);
-				SendMessage(msg);
-				txtInput.setText(""); // 메세지를 보내고 나면 메세지 쓰는창을 비운다.
-				txtInput.requestFocus(); // 메세지를 보내고 커서를 다시 텍스트 필드로 위치시킨다
-				if (input.equals("/exit")) // /exit 명령만 프로그램 종료. /ROOM_LEAVE는 접속 유지
-					System.exit(0);
-				// 지금은 system.exit로 창까지 닫았으나(이 방법은 테스트용으로 쓰는 것은 괜찮으나), 
-				// 실무적으로는 소켓만 닫고(단톡방 퇴장) GUI는 사용자가 닫게 하거나,
-				// "/exit"를 입력하는 순간, 로그 메시지를 내보내서 GUI 종료를 유도하는 방법이 보통의 표준적인 패턴
-			}
-		}
-	}
-
-    // 화면에 출력
-    public void AppendText(String msg) {
-        EventQueue.invokeLater(new Runnable() {
-            public void run() {
-                textArea.append(msg);
-                textArea.setCaretPosition(textArea.getText().length());
+    public void SendMessage(String message) {
+        if (dos == null || closing) return;
+        try {
+            synchronized (dos) {
+                dos.writeUTF(message);
+                dos.flush();
             }
-        }); // 네트워크 수신 스레드의 화면 갱신을 EDT에 요청
+        } catch (IOException e) { networkLost(); }
     }
 
+    public void sendCommand(String command) {
+        if (!connected) return;
+        SendMessage("[" + UserName + "] " + command + "\n");
+    }
 
-    // Server에게 network로 전송
-    public void SendMessage(String msg) {
-        try {
-            // Use writeUTF to send messages
-            dos.writeUTF(msg);
-        } catch (IOException e) {
-            AppendText("dos.write() error");
-            try {
-                dos.close();
-                dis.close();
-                socket.close();
-            } catch (IOException e1) {
-                e1.printStackTrace();
-                System.exit(0);
+    public void AppendText(final String message) {
+        EventQueue.invokeLater(new Runnable() {
+            public void run() { gamePanel.appendLog(message); }
+        });
+    }
+
+    private void networkLost() {
+        closeSocket();
+        EventQueue.invokeLater(new Runnable() {
+            public void run() {
+                connected = false;
+                actionPending = false;
+                displayDeadline = 0;
+                gamePanel.setStatus("서버 연결이 종료되었습니다. 창을 닫고 다시 접속해 주세요.");
+                gamePanel.appendLog("서버 연결이 종료되었습니다.");
+                gamePanel.refresh();
             }
+        });
+    }
+
+    private void closeSocket() {
+        try { if (socket != null) socket.close(); }
+        catch (IOException e) { /* 이미 닫힌 연결 */ }
+    }
+
+    public void requestClose() {
+        if (connected && !roomId.isEmpty()) {
+            int result = JOptionPane.showConfirmDialog(this, "방을 나가고 접속을 종료할까요?",
+                    "접속 종료", JOptionPane.YES_NO_OPTION);
+            if (result != JOptionPane.YES_OPTION) return;
+        }
+        shutdown();
+        if (login != null) login.returnToLogin();
+    }
+
+    public void shutdown() {
+        if (closing) return;
+        if (connected) sendCommand("/exit");
+        closing = true;
+        connected = false;
+        closeSocket();
+        gamePanel.stopTimer();
+        dispose();
+    }
+
+    private boolean sameRoom(String id) { return !roomId.isEmpty() && roomId.equals(id); }
+
+    private void receiveLine(String line) {
+        if (line.isEmpty()) return;
+        if (!line.startsWith("/")) {
+            gamePanel.appendLog(line);
+            return;
+        }
+        String[] p = line.split("\\s+");
+        try {
+            switch (p[0]) {
+            case "/ROOM_CREATED":
+            case "/ROOM_ENTERED":
+                if (p.length < 3) return;
+                if (!roomId.equals(p[1])) resetGame();
+                roomId = p[1]; roomName = p[2]; roomState = "WAITING";
+                actionPending = false;
+                gamePanel.setStatus("입장했습니다. 두 명 모두 준비하면 자동으로 시작합니다.");
+                break;
+            case "/ROOM_STATE":
+                if (p.length < 6 || !sameRoom(p[1])) return;
+                roomName = p[2]; capacity = Integer.parseInt(p[4]);
+                if (p[5].equals("WAITING") && !roomState.equals("WAITING")) resetGame();
+                roomState = p[5]; incomingMembers.clear();
+                break;
+            case "/ROOM_MEMBER":
+                if (p.length < 5 || !sameRoom(p[1])) return;
+                incomingMembers.add(new RoomMember(Integer.parseInt(p[2]), p[3], p[4].equals("1")));
+                break;
+            case "/ROOM_STATE_END":
+                if (p.length < 2 || !sameRoom(p[1])) return;
+                members.clear(); members.addAll(incomingMembers); actionPending = false;
+                break;
+            case "/ROOM_LEFT":
+                if (p.length < 2 || !sameRoom(p[1])) return;
+                resetGame(); members.clear(); roomId = ""; roomName = ""; roomState = "WAITING";
+                gamePanel.setStatus("서버 접속은 유지됩니다. 방을 만들거나 참가해 주세요.");
+                break;
+            case "/ROOM_LIST_BEGIN": roomChoices.clear(); break;
+            case "/ROOM_INFO":
+                if (p.length >= 6) roomChoices.add(new RoomChoice(p[1], p[2],
+                        Integer.parseInt(p[3]), Integer.parseInt(p[4]), p[5]));
+                break;
+            case "/ROOM_LIST_END":
+                if (roomListRequested) {
+                    roomListRequested = false;
+                    gamePanel.chooseRoom(new Vector<RoomChoice>(roomChoices));
+                }
+                break;
+            case "/GAME_START":
+                if (p.length < 5 || !sameRoom(p[1])) return;
+                resetGame(); ownPlayerId = p[2]; initialCardCount = Integer.parseInt(p[4]);
+                roomState = "PLAYING"; turnPhase = "PLACING_JOKERS";
+                gamePanel.setStatus("초기 카드 배치 중입니다. 조커를 선택한 뒤 넣을 위치를 눌러 주세요.");
+                break;
+            case "/PLAYER":
+                if (p.length < 4 || !sameRoom(p[1])) return;
+                boolean found = false;
+                for (ScreenPlayer player : players) {
+                    if (player.id.equals(p[2])) { player.name = p[3]; found = true; }
+                }
+                if (!found) players.add(new ScreenPlayer(p[2], p[3]));
+                break;
+            case "/CARD":
+                if (p.length < 9 || !sameRoom(p[1])) return;
+                ScreenCard card = findCard(p[3]);
+                if (card == null) { card = new ScreenCard(); card.id = p[3]; cards.add(card); }
+                card.owner = p[2]; card.color = p[4]; card.consonant = p[5];
+                card.open = p[6].equals("1"); card.place = p[7]; card.slot = Integer.parseInt(p[8]);
+                // 같은 ID를 갱신하므로 DRAWN/UNPLACED에서 HAND로 옮겨도 중복 카드가 생기지 않는다.
+                if (card.owner.equals(ownPlayerId) && card.place.equals("DRAWN")) selectedPlacement = card.id;
+                if (card.id.equals(selectedPlacement) && card.place.equals("HAND")) {
+                    selectedPlacement = ""; validSlots.clear(); selectedSlot = -1;
+                }
+                if (card.id.equals(selectedTarget) && card.open) selectedTarget = "";
+                break;
+            case "/DECK_COUNT":
+                if (p.length >= 3 && sameRoom(p[1])) deckCount = Integer.parseInt(p[2]);
+                break;
+            case "/JOKER_PLACEMENT":
+                if (p.length < 3 || !sameRoom(p[1])) return;
+                turnPhase = "PLACING_JOKERS"; timerPlayer = "PLACEMENT";
+                displayDeadline = System.nanoTime() + Integer.parseInt(p[2]) * 1_000_000_000L;
+                break;
+            case "/TURN":
+                if (p.length < 4 || !sameRoom(p[1])) return;
+                if (!turnPlayerId.equals(p[2]) || p[3].equals("WAIT_DRAW") || p[3].equals("GUESS_NO_DRAW")) {
+                    guessedCorrectly = false; selectedTarget = "";
+                }
+                turnPlayerId = p[2]; turnPhase = p[3]; actionPending = false;
+                if (isMyTurn()) {
+                    if (turnPhase.equals("WAIT_DRAW")) gamePanel.setStatus("내 차례입니다. 카드 뽑기를 눌러 주세요.");
+                    else if (turnPhase.equals("CHOOSE_PENALTY")) gamePanel.setStatus("추리에 실패했습니다. 공개할 내 카드 한 장을 선택해 주세요.");
+                    else gamePanel.setStatus("상대 카드와 자음을 선택해 추리하세요. 뽑은 카드의 위치도 선택할 수 있습니다.");
+                } else gamePanel.setStatus(playerName(turnPlayerId) + "님의 차례입니다.");
+                break;
+            case "/TURN_TIME":
+                if (p.length < 4 || !sameRoom(p[1])) return;
+                timerPlayer = p[2];
+                int seconds = Integer.parseInt(p[3]);
+                displayDeadline = 0;
+                if (seconds > 0) displayDeadline = System.nanoTime() + seconds * 1_000_000_000L;
+                break;
+            case "/DRAWN_SLOTS":
+                if (p.length < 3 || !sameRoom(p[1])) return;
+                selectedPlacement = p[2]; validSlots.clear(); selectedSlot = -1;
+                for (int i = 3; i < p.length; i++) validSlots.add(Integer.parseInt(p[i]));
+                break;
+            case "/DRAWN_SLOT_SELECTED":
+                if (p.length >= 4 && sameRoom(p[1])) {
+                    selectedSlot = Integer.parseInt(p[3]);
+                    gamePanel.setStatus("삽입 예정 위치를 선택했습니다. 추리하는 동안 다시 바꿀 수 있습니다.");
+                }
+                break;
+            case "/GUESS_RESULT":
+                if (p.length < 5 || !sameRoom(p[1])) return;
+                actionPending = false; selectedTarget = "";
+                if (p[2].equals(ownPlayerId)) guessedCorrectly = p[4].equals("CORRECT");
+                String result = "추리에 실패했습니다.";
+                if (p[4].equals("CORRECT")) result = "추리에 성공했습니다. 계속 추리하거나 턴을 종료할 수 있습니다.";
+                gamePanel.appendLog(playerName(p[2]) + "님이 " + result);
+                gamePanel.setStatus(playerName(p[2]) + "님이 " + result);
+                break;
+            case "/PLAYER_ELIMINATED":
+                if (p.length < 3 || !sameRoom(p[1])) return;
+                for (ScreenPlayer player : players) if (player.id.equals(p[2])) player.eliminated = true;
+                break;
+            case "/GAME_OVER":
+                if (p.length < 3 || !sameRoom(p[1])) return;
+                winnerId = p[2]; roomState = "FINISHED"; turnPhase = "TURN_FINISHED";
+                displayDeadline = 0; actionPending = false;
+                gamePanel.setStatus("게임 종료 · " + playerName(winnerId) + "님 승리! 방 나가기로 돌아갈 수 있습니다.");
+                gamePanel.appendLog("게임 종료: " + playerName(winnerId) + "님이 승리했습니다.");
+                break;
+            case "/GAME_ABORT":
+                if (p.length < 2 || !sameRoom(p[1])) return;
+                resetGame(); roomState = "WAITING";
+                gamePanel.setStatus("참가자가 나가 게임이 중단되었습니다. 다시 준비할 수 있습니다.");
+                break;
+            case "/TURN_TIMEOUT":
+                if (p.length >= 3 && sameRoom(p[1])) gamePanel.appendLog(playerName(p[2]) + "님의 제한 시간이 끝났습니다.");
+                break;
+            case "/ERROR":
+                actionPending = false;
+                if (p.length >= 3) {
+                    String error = errorText(p[2]);
+                    gamePanel.setStatus(error); gamePanel.appendLog(error);
+                }
+                break;
+            default: gamePanel.appendLog(line); break;
+            }
+        } catch (NumberFormatException e) {
+            gamePanel.appendLog("응답의 숫자 형식을 확인할 수 없습니다: " + p[0]);
+        }
+    }
+
+    private String errorText(String code) {
+        switch (code) {
+        case "ROOM_FULL": return "방의 정원이 찼습니다. 다른 방을 선택해 주세요.";
+        case "ROOM_NOT_FOUND": return "해당 방이 없습니다. 방 목록을 다시 확인해 주세요.";
+        case "GAME_IN_PROGRESS": return "게임 진행 중에는 사용할 수 없는 요청입니다.";
+        case "NOT_YOUR_TURN": return "본인의 차례에 사용할 수 있습니다.";
+        case "ALREADY_DRAWN": return "이번 차례에는 이미 카드를 뽑았습니다.";
+        case "CORRECT_GUESS_REQUIRED": return "한 번 이상 추리에 성공한 뒤 턴을 종료할 수 있습니다.";
+        case "TURN_EXPIRED": return "제한 시간이 끝났습니다. 서버의 다음 차례 안내를 기다려 주세요.";
+        case "INVALID_SLOT": return "그 위치에는 배치할 수 없습니다.";
+        case "PENALTY_REQUIRED": return "공개할 내 카드 한 장을 선택해 주세요.";
+        case "ALREADY_OPEN": return "이미 공개된 카드입니다.";
+        case "INVALID_TARGET": return "추리할 상대 카드를 다시 선택해 주세요.";
+        case "DRAW_REQUIRED": return "먼저 카드를 뽑아 주세요.";
+        default: return "요청을 처리하지 못했습니다: " + code;
+        }
+    }
+
+    void resetGame() {
+        players.clear(); cards.clear(); validSlots.clear();
+        ownPlayerId = ""; turnPlayerId = ""; turnPhase = "NONE"; winnerId = "";
+        deckCount = -1; displayDeadline = 0; timerPlayer = "";
+        selectedTarget = ""; selectedPlacement = ""; selectedConsonant = ""; selectedSlot = -1;
+        guessedCorrectly = false; actionPending = false;
+    }
+
+    boolean isMyTurn() { return !ownPlayerId.isEmpty() && ownPlayerId.equals(turnPlayerId); }
+    ScreenCard findCard(String id) {
+        for (ScreenCard card : cards) if (card.id.equals(id)) return card;
+        return null;
+    }
+    String playerName(String id) {
+        for (ScreenPlayer player : players) if (player.id.equals(id)) return player.name;
+        return id;
+    }
+    boolean ownReady() {
+        for (RoomMember member : members) if (member.name.equals(UserName)) return member.ready;
+        return false;
+    }
+
+    static class RoomMember {
+        int number; String name; boolean ready;
+        RoomMember(int number, String name, boolean ready) { this.number = number; this.name = name; this.ready = ready; }
+    }
+    static class ScreenPlayer {
+        String id; String name; boolean eliminated;
+        ScreenPlayer(String id, String name) { this.id = id; this.name = name; }
+    }
+    static class ScreenCard {
+        String id = ""; String owner = ""; String color = ""; String consonant = "?";
+        String place = ""; int slot; boolean open;
+    }
+    static class RoomChoice {
+        String id; String name; int count; int capacity; String state;
+        RoomChoice(String id, String name, int count, int capacity, String state) {
+            this.id = id; this.name = name; this.count = count; this.capacity = capacity; this.state = state;
+        }
+        public String toString() {
+            String label = "대기 중";
+            if (state.equals("PLAYING")) label = "진행 중";
+            if (state.equals("FINISHED")) label = "게임 종료";
+            return id + " · " + name + "  (" + count + "/" + capacity + ") · " + label;
         }
     }
 }
