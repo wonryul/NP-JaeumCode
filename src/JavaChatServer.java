@@ -478,7 +478,9 @@ public class JavaChatServer extends JFrame {
 
         public void ShowRoomList() {
             String roomList = "**현재 게임방 목록**\n";
+            String roomData;
             synchronized (rooms) {
+                roomData = "/ROOM_LIST_BEGIN " + rooms.size() + "\n";
                 if (rooms.isEmpty()) {
                     roomList += "생성된 방이 없습니다. /ROOM_CREATE 방이름으로 만들어 주세요.\n";
                 } else {
@@ -490,13 +492,37 @@ public class JavaChatServer extends JFrame {
                         } else if (GAME_FINISHED.equals(room.gameState)) {
                             stateName = "게임 종료";
                         }
+                        roomData += "/ROOM_INFO " + room.roomID + " " + room.roomName
+                                + " " + room.roomMembers.size() + " " + ROOM_CAPACITY
+                                + " " + room.gameState + "\n";
                         roomList += room.roomID + " | 방 이름: " + room.roomName
                                 + " | 인원: " + room.roomMembers.size() + "/" + ROOM_CAPACITY + "명"
                                 + " | 상태: " + stateName + "\n";
                     }
                 }
             }
-            WriteOne(roomList); // 목록은 요청한 사용자에게만 전달
+            roomData += "/ROOM_LIST_END\n";
+            WriteOne(roomList); // 기존 안내와 정형 목록을 요청한 사용자에게만 전달
+            WriteOne(roomData);
+        }
+
+        // 방 전체 정보를 한 묶음으로 보내 참가자 목록과 준비 표시를 갱신한다.
+        public void WriteRoomState(GameRoom room) {
+            String roomData;
+            synchronized (rooms) {
+                roomData = "/ROOM_STATE " + room.roomID + " " + room.roomName
+                        + " " + room.roomMembers.size() + " " + ROOM_CAPACITY
+                        + " " + room.gameState + "\n";
+                for (int i = 0; i < room.roomMembers.size(); i++) {
+                    UserService member = room.roomMembers.get(i);
+                    int readyValue = 0;
+                    if (member.ready) readyValue = 1;
+                    roomData += "/ROOM_MEMBER " + room.roomID + " " + (i + 1)
+                            + " " + member.UserName + " " + readyValue + "\n";
+                }
+                roomData += "/ROOM_STATE_END " + room.roomID + "\n";
+            }
+            WriteRoom(room, roomData);
         }
 
         public void ChangeReady(boolean isReady) {
@@ -525,7 +551,11 @@ public class JavaChatServer extends JFrame {
                 }
             }
             if (!errorMessage.isEmpty()) {
-                if (gameInProgress) WriteOne("/ERROR READY GAME_IN_PROGRESS\n");
+                if (gameInProgress) {
+                    WriteOne("/ERROR READY GAME_IN_PROGRESS\n");
+                } else {
+                    WriteOne("/ERROR READY NOT_IN_ROOM\n");
+                }
                 WriteOne(errorMessage);
                 return;
             }
@@ -537,6 +567,7 @@ public class JavaChatServer extends JFrame {
             }
             message += " (준비 " + readyCount + "/" + ROOM_CAPACITY + ")\n";
             WriteRoom(room, message);
+            WriteRoomState(room);
             if (allReady) {
                 StartGame(room);
             }
@@ -582,6 +613,7 @@ public class JavaChatServer extends JFrame {
                     room.gameState = "PLAYING";
                     players = new Vector<>(room.gamePlayers);
                 }
+                WriteRoomState(room);
                 WriteRoom(room, "[" + room.roomID
                         + "] 모든 참가자가 준비되어 카드를 배분했습니다.\n");
                 for (int i = 0; i < players.size(); i++) {
@@ -660,6 +692,8 @@ public class JavaChatServer extends JFrame {
             long gameId = room.gameId;
             WriteRoom(room, TurnMessage(room));
             if (room.gameId != gameId) return;
+            WriteTurnTime(room);
+            if (room.gameId != gameId) return;
             WriteRoom(room, "[" + room.roomID + "] 첫 차례는 " + firstPlayer.user.UserName
                     + "님(" + firstPlayer.playerId + ")입니다. "
                     + (GUESS_NO_DRAW.equals(room.turnPhase)
@@ -669,6 +703,23 @@ public class JavaChatServer extends JFrame {
 
         private String TurnMessage(GameRoom room) {
             return "/TURN " + room.roomID + " " + room.turnPlayerId + " " + room.turnPhase + "\n";
+        }
+
+        // 차례 시작과 시간 변경 때 전송한다. 초 단위 표시는 클라이언트에서 줄여 나간다.
+        private void WriteTurnTime(GameRoom room) {
+            long remainingSeconds = 0;
+            if ("PLAYING".equals(room.gameState) && !TURN_FINISHED.equals(room.turnPhase)
+                    && room.turnTimeoutTask != null) {
+                long remainingNanos = room.turnDeadlineNanos - System.nanoTime();
+                if (remainingNanos > 0) {
+                    long oneSecond = TimeUnit.SECONDS.toNanos(1);
+                    remainingSeconds = (remainingNanos + oneSecond - 1) / oneSecond;
+                }
+            }
+            String playerId = room.turnPlayerId;
+            if (playerId.isEmpty()) playerId = "NONE";
+            WriteRoom(room, "/TURN_TIME " + room.roomID + " " + playerId
+                    + " " + remainingSeconds + "\n");
         }
 
         private void WriteHand(GameRoom room, GamePlayer owner, GamePlayer recipient) {
@@ -909,6 +960,8 @@ public class JavaChatServer extends JFrame {
                     boolean newlyEliminated = affectedPlayer.eliminateIfHandOpen();
                     OnGuessResolved(room, player, target, correct);
                     if (room.gameId != gameId) return;
+                    if (correct) WriteTurnTime(room);
+                    if (room.gameId != gameId) return;
                     if (newlyEliminated) AnnounceElimination(room, affectedPlayer, gameId);
                     if (!correct) StartNextTurn(room, player, gameId);
                     return;
@@ -963,7 +1016,10 @@ public class JavaChatServer extends JFrame {
                 room.turnPlayerId = "";
                 room.guessedCorrectlyThisTurn = false;
             }
+            WriteTurnTime(room);
+            if (room.gameId != gameId) return;
             WriteRoom(room, "/GAME_OVER " + room.roomID + " " + winnerId + "\n");
+            WriteRoomState(room);
         }
 
         public void RequestPlaceDrawnCard(int slot) {
@@ -1087,7 +1143,8 @@ public class JavaChatServer extends JFrame {
             long gameId = room.gameId;
             room.turnPhase = TURN_FINISHED;
             room.guessedCorrectlyThisTurn = false;
-            if (player.drawnCard == null) return;
+            WriteTurnTime(room);
+            if (room.gameId != gameId || player.drawnCard == null) return;
 
             if (revealDrawnCard) {
                 RevealCard(room, player, player.drawnCard, "DRAWN", 0);
@@ -1135,6 +1192,7 @@ public class JavaChatServer extends JFrame {
                 player.user.WriteOne(turn);
                 if (room.gameId != gameId) return;
             }
+            WriteTurnTime(room);
         }
 
         // 덱 소진 여부는 차례를 시작할 때 한 번 결정하며, 두 단계 모두 같은 시간을 받는다.
@@ -1209,7 +1267,10 @@ public class JavaChatServer extends JFrame {
                 leftRoom = currentRoom;
             }
             if (leftRoom == null) {
-                if (notifySelf) WriteOne("[로비] 현재 입장한 방이 없습니다.\n");
+                if (notifySelf) {
+                    WriteOne("/ERROR ROOM_LEAVE NOT_IN_ROOM\n");
+                    WriteOne("[로비] 현재 입장한 방이 없습니다.\n");
+                }
                 return;
             }
             synchronized (leftRoom) {
@@ -1242,8 +1303,14 @@ public class JavaChatServer extends JFrame {
                 }
                 roomMessage += "[" + leftRoom.roomID + "] 참가자 변경으로 준비 상태를 초기화했습니다.\n";
                 WriteRoom(leftRoom, roomMessage);
+                if (gameStopped) {
+                    WriteTurnTime(leftRoom);
+                    WriteRoom(leftRoom, "/GAME_ABORT " + leftRoom.roomID + " PLAYER_LEFT " + UserName + "\n");
+                }
+                WriteRoomState(leftRoom);
                 AppendText(message.trim());
                 if (notifySelf) {
+                    WriteOne("/ROOM_LEFT " + leftRoom.roomID + "\n");
                     WriteOne("[로비] " + leftRoom.roomID + "에서 퇴장했습니다. 서버 접속은 유지됩니다.\n");
                 }
                 if (roomRemoved) AppendText("빈 방 " + leftRoom.roomID + "을 삭제했습니다.");
@@ -1312,6 +1379,7 @@ public class JavaChatServer extends JFrame {
 
                         case "/ROOM_CREATE":    
                             if (args.length < 3) {
+                                WriteOne("/ERROR ROOM_CREATE BAD_FORMAT\n");
                             	WriteOne("방 이름을 포함하여 입력해주세요.\n ex) /ROOM_CREATE 방이름");
                             	break;
                             }
@@ -1326,19 +1394,24 @@ public class JavaChatServer extends JFrame {
                                 }
                             }
                             if (gameRoom == null) {
+                                WriteOne("/ERROR ROOM_CREATE ALREADY_IN_ROOM\n");
                                 WriteOne("이미 방에 입장해 있습니다. /ROOM_LEAVE로 먼저 나가 주세요.\n");
                                 break;
                             }
+                            WriteOne("/ROOM_CREATED " + gameRoom.roomID + " " + gameRoom.roomName + "\n");
+                            WriteOne("/ROOM_ENTERED " + gameRoom.roomID + " " + gameRoom.roomName + "\n");
                             WriteOne("방 생성 완료. \n 방 이름: " + gameRoom.roomName
                                     + "\n방 ID: " + gameRoom.roomID + "\n");
                             String createMessage = "[" + gameRoom.roomID + "] " + UserName
                                     + "님이 " + gameRoom.roomID + "에 입장하셨습니다.\n";
                             WriteRoom(gameRoom, createMessage);
                             AppendText(createMessage.trim());
+                            WriteRoomState(gameRoom);
                             break;
                         
                         case "/ROOM_ENTER":
                             if (args.length < 3) {
+                                WriteOne("/ERROR ROOM_ENTER BAD_FORMAT\n");
                                 WriteOne("방의 ID를 포함하여 입력해주세요.\n ex) /ROOM_ENTER 방ID\n");
                                 break;
                             }
@@ -1373,22 +1446,27 @@ public class JavaChatServer extends JFrame {
                                 }
                             }
                             if (alreadyInRoom) {
+                                WriteOne("/ERROR ROOM_ENTER ALREADY_IN_ROOM\n");
                                 WriteOne("이미 방에 입장해 있습니다. /ROOM_LEAVE로 먼저 나가 주세요.\n");
                             } else if (gameInProgress) {
                                 WriteOne("/ERROR ROOM_ENTER GAME_IN_PROGRESS\n");
                                 WriteOne("입장 실패: " + args[2] + " 방은 게임 진행 중입니다.\n");
                             } else if (roomFull) {
+                                WriteOne("/ERROR ROOM_ENTER ROOM_FULL\n");
                                 WriteOne("입장 실패: " + args[2] + " 방의 정원이 찼습니다. (정원 "
                                         + ROOM_CAPACITY + "명)\n");
                             } else if (enteredRoom == null) {
+                                WriteOne("/ERROR ROOM_ENTER ROOM_NOT_FOUND\n");
                                 WriteOne("입장 실패: " + args[2] + " 방이 존재하지 않습니다. /ROOM_LIST로 확인해 주세요.\n");
                             } else {
+                                WriteOne("/ROOM_ENTERED " + enteredRoom.roomID + " " + enteredRoom.roomName + "\n");
                                 String enterMessage = "[" + enteredRoom.roomID + "] " + UserName
                                         + "님이 " + enteredRoom.roomID + "에 입장하셨습니다.\n";
                                 WriteRoom(enteredRoom, enterMessage);
                                 WriteRoom(enteredRoom, "[" + enteredRoom.roomID
                                         + "] 참가자 변경으로 준비 상태를 초기화했습니다.\n");
                                 AppendText(enterMessage.trim());
+                                WriteRoomState(enteredRoom);
                             }
                             break;
 
@@ -1399,6 +1477,7 @@ public class JavaChatServer extends JFrame {
                         case "/READY":
                             if (args.length != 3
                                     || (!args[2].equals("1") && !args[2].equals("0"))) {
+                                WriteOne("/ERROR READY BAD_FORMAT\n");
                                 WriteOne("사용법: /READY 1 (준비), /READY 0 (준비 취소)\n");
                                 break;
                             }
