@@ -1,6 +1,7 @@
 import java.util.*;
 
 public class CardTest {
+	static final String CONSONANT_ORDER = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ";
 	
 	// 초기 손 패 정렬
 	public static void prepareInitialHand(Vector<Card> dealtCards, Vector<Card> normalCards, Vector<Card> unplacedJokers) {
@@ -77,8 +78,7 @@ public class CardTest {
 
 	// 손 패 정렬 키
 	public static int getSortKey(Card card) {
-	    String consonantOrder = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ";
-	    int consonantIndex = consonantOrder.indexOf(card.getConsonant());
+	    int consonantIndex = CONSONANT_ORDER.indexOf(card.getConsonant());
 
 	    // BLACK이면 0, WHITE면 1
 	    int colorIndex;
