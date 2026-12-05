@@ -19,8 +19,8 @@ public class GuiAssets {
     public static final BufferedImage LOGIN = load("login_background.png");
     public static final BufferedImage CONNECT = load("connect_button.png");
     public static final BufferedImage BOARD = load("game_background.png");
-    public static final BufferedImage BLACK_CARD = load("card_black.png");
-    public static final BufferedImage WHITE_CARD = load("card_white.png");
+    public static final BufferedImage BLACK_CARD = loadCard("card_black.png");
+    public static final BufferedImage WHITE_CARD = loadCard("card_white.png");
 
     public static final BufferedImage GAME_PAPER = loadSkin("game/paper_panel.png");
     public static final BufferedImage GAME_NAMEPLATE = loadSkin("game/nameplate.png");
@@ -35,6 +35,11 @@ public class GuiAssets {
         loadSkin("lobby/sejong.png"), loadSkin("lobby/young_scholar.png"),
         loadSkin("lobby/middle_scholar.png"), loadSkin("lobby/elder_scholar.png")
     };
+
+    // 손패와 더미 버튼이 같은 카드 본체를 사용하도록 원본 바깥 여백을 제외한다.
+    private static BufferedImage loadCard(String name) {
+        return load(name).getSubimage(77, 90, 871, 1358);
+    }
 
     // 투명한 여백은 제외하고 실제 이미지 영역을 컴포넌트에 맞춘다.
     private static BufferedImage loadSkin(String name) {

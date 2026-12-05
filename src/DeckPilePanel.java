@@ -1,105 +1,88 @@
-import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.Point;
-import java.awt.Rectangle;
-import java.awt.RenderingHints;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
-import java.awt.geom.AffineTransform;
+import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.image.BufferedImage;
 import java.util.function.IntConsumer;
+import javax.swing.BorderFactory;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
-import javax.swing.ToolTipManager;
+import javax.swing.border.Border;
 
-// 그림을 누르면 더미 슬롯을 선택하고, 뽑기 요청은 GamePanel의 버튼에서 보낸다.
+// 슬롯 버튼으로 더미에서 카드를 선택하고, 뽑기는 GamePanel의 버튼에서 확정한다.
 public class DeckPilePanel extends JPanel {
     private static final long serialVersionUID = 1L;
+    private static final Color MASKED_COLOR = new Color(144, 125, 99);
+    private static final Border MASKED_BORDER = BorderFactory.createLineBorder(new Color(111, 75, 37));
+    private final ImageIcon blackBack;
+    private final ImageIcon whiteBack;
+    private final Border selectedBorder;
     private final DeckDisplayState display;
-    private static final int[] ANGLES = {-15, 12, -9, 13, -12, 10, 14, -13, 8, -11, 13, -8, -10, 14, -12, 11, -14, 9};
-    private static final int[] JITTER = {0, 9, -8, 6, -5, 2, 15, -6, 12, -9, 7, -3, -4, 11, -10, 9, -7, 4};
+    private final IntConsumer onSelect;
 
-    public DeckPilePanel(DeckDisplayState display, IntConsumer onSelect) {
+    public DeckPilePanel(DeckDisplayState display, double scale, IntConsumer onSelect) {
         this.display = display;
+        this.onSelect = onSelect;
+        int columnGap = (int)Math.round(64 * scale);
+        int rowGap = (int)Math.round(8 * scale);
+        int cardHeight = Math.max(1, (int)Math.round(40 * scale));
+        blackBack = cardBackIcon(GuiAssets.BLACK_CARD, cardHeight);
+        whiteBack = cardBackIcon(GuiAssets.WHITE_CARD, cardHeight);
+        setLayout(new GridLayout(0, 6, columnGap, rowGap));
+        setBorder(BorderFactory.createEmptyBorder(rowGap / 2, columnGap / 2, rowGap / 2, columnGap / 2));
+        selectedBorder = BorderFactory.createLineBorder(GuiAssets.GOLD, Math.max(2, (int)Math.round(3 * scale)));
         setOpaque(false);
-        ToolTipManager.sharedInstance().registerComponent(this);
-        addMouseListener(new MouseAdapter() {
-            public void mouseClicked(MouseEvent event) {
-                if (!isEnabled() || !SwingUtilities.isLeftMouseButton(event)) return;
-                int slot = slotAt(event.getPoint());
-                if (slot != 0) onSelect.accept(slot);
-            }
-        });
     }
 
-    public String getToolTipText(MouseEvent event) {
-        int slot = slotAt(event.getPoint());
-        return slot == 0 ? null : "더미 " + slot + "번";
+    private static ImageIcon cardBackIcon(BufferedImage card, int height) {
+        int width = Math.max(1, Math.round(height * card.getWidth() / (float)card.getHeight()));
+        return GuiAssets.icon(card, width, height);
     }
 
-    private double cellHeight() {
-        return getHeight() / (double)Math.max(3, (display.slots.length + 5) / 6);
+    private JButton createSlotButton(int slot) {
+        JButton button = new JButton();
+        button.setContentAreaFilled(false);
+        button.setMargin(new Insets(0, 0, 0, 0));
+        button.setBackground(MASKED_COLOR);
+        String label = "더미 " + slot + "번";
+        button.setToolTipText(label);
+        button.getAccessibleContext().setAccessibleName(label);
+        button.addActionListener(event -> onSelect.accept(slot));
+        return button;
     }
 
-    private Rectangle cardBounds() {
-        int height = (int)(cellHeight() * 0.78);
-        int width = height * 2 / 3;
-        return new Rectangle(-width / 2, -height / 2, width, height);
-    }
-
-    private AffineTransform cardTransform(int index) {
-        double x = (index % 6 + 0.5) * getWidth() / 6.0 + JITTER[index % JITTER.length] * getWidth() / 580.0;
-        double y = (index / 6 + 0.5 + (index % 3 - 1) * 0.08) * cellHeight();
-        AffineTransform transform = AffineTransform.getTranslateInstance(x, y);
-        transform.rotate(Math.toRadians(ANGLES[index % ANGLES.length]));
-        return transform;
-    }
-
-    private int slotAt(Point point) {
-        Rectangle bounds = cardBounds();
-        for (int i = display.slots.length - 1; i >= 0; i--) {
-            if (display.isAvailable(i + 1) && cardTransform(i).createTransformedShape(bounds).contains(point)) {
-                return i + 1;
-            }
+    void refreshSlots(boolean canDraw) {
+        if (getComponentCount() != display.slots.length) {
+            removeAll();
+            for (int slot = 1; slot <= display.slots.length; slot++) add(createSlotButton(slot));
+            revalidate();
         }
-        return 0;
+        for (int i = 0; i < display.slots.length; i++) {
+            JButton button = (JButton)getComponent(i);
+            String state = display.slots[i];
+            ImageIcon back = null;
+            if ("BLACK".equals(state)) back = blackBack;
+            else if ("WHITE".equals(state)) back = whiteBack;
+            button.setIcon(back);
+            button.setDisabledIcon(back);
+            button.setOpaque(back == null);
+            Border border = back == null ? MASKED_BORDER : null;
+            button.setBorder(display.selectedSlot == i + 1 ? selectedBorder : border);
+            button.setEnabled(canDraw && display.isAvailable(i + 1));
+            // GridLayout은 숨긴 버튼의 칸도 유지한다.
+            button.setVisible(!"EMPTY".equals(state));
+        }
+        repaint();
     }
 
+    @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-        if (display.remaining <= 0) {
-            String text = "게임 시작 후 카드가 표시됩니다.";
-            if (display.remaining == 0) text = "카드 더미가 비었습니다.";
-            g.setColor(new Color(111, 75, 37));
-            g.setFont(GuiAssets.font(Math.max(11, getHeight() / 12), false));
-            g.drawString(text, Math.max(8, (getWidth() - g.getFontMetrics().stringWidth(text)) / 2), getHeight() / 2);
-            return;
-        }
-        Rectangle bounds = cardBounds();
-        for (int i = 0; i < display.slots.length; i++) {
-            String color = display.slots[i];
-            if (color.equals("EMPTY")) continue;
-            Graphics2D card = (Graphics2D)g.create();
-            card.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            card.transform(cardTransform(i));
-            if (color.equals("UNKNOWN")) {
-                card.setColor(new Color(144, 125, 99));
-                card.fillRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, 5, 5);
-            } else {
-                BufferedImage image = GuiAssets.WHITE_CARD;
-                if (color.equals("BLACK")) image = GuiAssets.BLACK_CARD;
-                card.drawImage(image, bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height,
-                        77, 90, 948, 1448, null);
-                if (display.selectedSlot == i + 1) {
-                    card.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    card.setColor(GuiAssets.GOLD);
-                    card.setStroke(new BasicStroke(Math.max(2, bounds.width / 8)));
-                    card.drawRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, 5, 5);
-                }
-            }
-            card.dispose();
-        }
+        if (display.remaining > 0) return;
+        String text = display.remaining == 0 ? "카드 더미가 비었습니다." : "게임 시작 후 카드가 표시됩니다.";
+        g.setColor(new Color(111, 75, 37));
+        g.setFont(GuiAssets.font(Math.max(11, getHeight() / 12), false));
+        g.drawString(text, Math.max(8, (getWidth() - g.getFontMetrics().stringWidth(text)) / 2), getHeight() / 2);
     }
 }

@@ -112,7 +112,7 @@ public class GamePanel extends JPanel {
         deckTitle.setHorizontalAlignment(SwingConstants.LEFT);
         skin(GuiAssets.LOBBY_ROW, 222, 621, 92, 36);
         deckLabel = label("—", 222, 621, 92, 36, 23, GuiAssets.GOLD);
-        deckPilePanel = new DeckPilePanel(client.deckDisplay, slot -> {
+        deckPilePanel = new DeckPilePanel(client.deckDisplay, scale, slot -> {
             client.deckDisplay.selectedSlot = slot;
             refreshActions();
         });
@@ -501,8 +501,7 @@ public class GamePanel extends JPanel {
         boolean playing = !client.ownPlayerId.isEmpty() && !client.roomState.equals("WAITING");
         boolean canDraw = online && client.roomState.equals("PLAYING") && client.isMyTurn()
                 && client.turnPhase.equals("WAIT_DRAW") && !client.actionPending;
-        deckPilePanel.setEnabled(canDraw);
-        deckPilePanel.repaint();
+        deckPilePanel.refreshSlots(canDraw);
         for (JButton action : actions) { action.setEnabled(false); action.setForeground(GuiAssets.IVORY); }
         if (!playing) {
             actions[0].setText("카드 뽑기"); actions[1].setText("추리 실행");
@@ -626,8 +625,7 @@ public class GamePanel extends JPanel {
             } else {
                 BufferedImage image = GuiAssets.WHITE_CARD;
                 if (card.color.equals("BLACK")) { image = GuiAssets.BLACK_CARD; textColor = GuiAssets.IVORY; }
-                // 원본 바깥 여백은 제외하고 카드 본체를 버튼 크기에 맞춰 그린다.
-                g2.drawImage(image, 0, 0, w, h, 77, 90, 948, 1448, null);
+                g2.drawImage(image, 0, 0, w, h, null);
             }
             String text = "?";
             if (card != null) text = card.consonant;
