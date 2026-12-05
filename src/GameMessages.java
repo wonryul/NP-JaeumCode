@@ -1,0 +1,33 @@
+import java.util.List;
+import java.util.StringJoiner;
+
+final class GameMessages {
+    private GameMessages() {}
+
+    static String deckState(String roomId, long gameId, int total, int black, int white,
+                            List<String> slotColors) {
+        StringJoiner slots = new StringJoiner(",");
+        for (String color : slotColors) {
+            slots.add(color == null ? "EMPTY" : color);
+        }
+        return "/DECK_COUNT " + roomId + " " + total + "\n"
+                + "/DECK_STATE " + roomId + " " + gameId + " " + total
+                + " " + black + " " + white + (slots.length() == 0 ? "" : " " + slots) + "\n";
+    }
+
+    static String card(String roomId, String ownerId, Card card, boolean ownCard, String place, int slot) {
+        boolean opened = card.isOpened();
+        String consonant = ownCard || opened ? card.getConsonant() : "?";
+        return "/CARD " + roomId + " " + ownerId + " " + card.getCardId() + " " + card.getColor()
+                + " " + consonant + " " + (opened ? 1 : 0) + " " + place + " " + slot + "\n";
+    }
+
+    static String turn(String roomId, String playerId, String phase) {
+        return "/TURN " + roomId + " " + playerId + " " + phase + "\n";
+    }
+
+    static String turnTime(String roomId, String playerId, long remainingSeconds) {
+        return "/TURN_TIME " + roomId + " " + (playerId.isEmpty() ? "NONE" : playerId)
+                + " " + remainingSeconds + "\n";
+    }
+}

@@ -1,11 +1,6 @@
 import java.awt.EventQueue;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.util.Vector;
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
@@ -15,12 +10,8 @@ import javax.swing.JOptionPane;
 public class JavaChatClientView extends JFrame {
     private static final long serialVersionUID = 1L;
     final String UserName;
-    private final String address;
-    private final int port;
     private final JavaChatClientMain login;
-    private Socket socket;
-    private DataInputStream dis;
-    private DataOutputStream dos;
+    private final ClientConnection connection = new ClientConnection(new ConnectionListener());
     private volatile boolean closing;
     boolean connected;
     boolean actionPending;
@@ -60,8 +51,7 @@ public class JavaChatClientView extends JFrame {
     public JavaChatClientView(String username, String ip, String portText,
             JavaChatClientMain loginFrame, int height) {
         UserName = username;
-        address = ip;
-        port = Integer.parseInt(portText);
+        int port = Integer.parseInt(portText);
         login = loginFrame;
         setTitle("자음코드 · " + username);
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
@@ -73,76 +63,64 @@ public class JavaChatClientView extends JFrame {
         addWindowListener(new WindowAdapter() {
             public void windowClosing(WindowEvent e) { requestClose(); }
         });
-        new ConnectNetwork().start();
+        connection.connect(ip, port, "/login " + UserName);
     }
 
-    class ConnectNetwork extends Thread {
-        public void run() {
-            try {
-                socket = new Socket();
-                socket.connect(new InetSocketAddress(address, port), 4000);
-                dis = new DataInputStream(socket.getInputStream());
-                dos = new DataOutputStream(socket.getOutputStream());
-                dos.writeUTF("/login " + UserName);
-                dos.flush();
-                EventQueue.invokeLater(new Runnable() {
-                    public void run() {
-                        if (closing) return;
-                        connected = true;
-                        if (login != null) login.connected(JavaChatClientView.this);
-                        else {
-                            setLocationRelativeTo(null);
-                            setVisible(true);
-                        }
-                        refreshScreen();
-                        requestRoomList();
-                    }
-                });
-                new ListenNetwork().start();
-            } catch (IOException e) {
-                closeSocket();
-                EventQueue.invokeLater(new Runnable() {
-                    public void run() {
-                        gamePanel.stopTimer();
-                        dispose();
-                        if (login != null) login.connectionFailed("접속 실패: 서버와 포트를 확인해 주세요.");
-                        else JOptionPane.showMessageDialog(null, "서버에 접속하지 못했습니다.");
-                    }
-                });
-            }
-        }
-    }
-
-    class ListenNetwork extends Thread {
-        public void run() {
-            while (!closing) {
-                try {
-                    final String message = dis.readUTF();
-                    // 네트워크 스레드는 수신을 맡고 실제 화면 갱신은 invokeLater로 요청한다.
-                    EventQueue.invokeLater(new Runnable() {
-                        public void run() {
-                            if (closing) return;
-                            String[] lines = message.split("\\R");
-                            for (int i = 0; i < lines.length; i++) receiveLine(lines[i].trim());
-                            refreshScreen();
-                        }
-                    });
-                } catch (IOException e) {
-                    if (!closing) networkLost();
-                    break;
+    private class ConnectionListener implements ClientConnection.Listener {
+        @Override
+        public void onConnected() {
+            updateIfOpen(() -> {
+                connected = true;
+                if (login != null) login.connected(JavaChatClientView.this);
+                else {
+                    setLocationRelativeTo(null);
+                    setVisible(true);
                 }
-            }
+                refreshScreen();
+                requestRoomList();
+            });
         }
+
+        @Override
+        public void onConnectionFailed() {
+            updateIfOpen(() -> {
+                gamePanel.stopTimer();
+                dispose();
+                if (login != null) login.connectionFailed("접속 실패: 서버와 포트를 확인해 주세요.");
+                else JOptionPane.showMessageDialog(null, "서버에 접속하지 못했습니다.");
+            });
+        }
+
+        @Override
+        public void onMessage(String message) {
+            updateIfOpen(() -> {
+                for (String line : message.split("\\R")) receiveLine(line.trim());
+                refreshScreen();
+            });
+        }
+
+        @Override
+        public void onDisconnected() {
+            updateIfOpen(() -> {
+                connected = false;
+                actionPending = false;
+                displayDeadline = 0;
+                gamePanel.setStatus("서버 연결이 종료되었습니다. 창을 닫고 다시 접속해 주세요.");
+                gamePanel.appendLog("서버 연결이 종료되었습니다.");
+                gamePanel.refresh();
+                lobbyPanel.connectionLost();
+            });
+        }
+    }
+
+    private void updateIfOpen(Runnable update) {
+        EventQueue.invokeLater(() -> {
+            if (!closing) update.run();
+        });
     }
 
     public void SendMessage(String message) {
-        if (dos == null || closing) return;
-        try {
-            synchronized (dos) {
-                dos.writeUTF(message);
-                dos.flush();
-            }
-        } catch (IOException e) { networkLost(); }
+        if (!closing) connection.send(message);
     }
 
     public void sendCommand(String command) {
@@ -183,26 +161,6 @@ public class JavaChatClientView extends JFrame {
         });
     }
 
-    private void networkLost() {
-        closeSocket();
-        EventQueue.invokeLater(new Runnable() {
-            public void run() {
-                connected = false;
-                actionPending = false;
-                displayDeadline = 0;
-                gamePanel.setStatus("서버 연결이 종료되었습니다. 창을 닫고 다시 접속해 주세요.");
-                gamePanel.appendLog("서버 연결이 종료되었습니다.");
-                gamePanel.refresh();
-                lobbyPanel.connectionLost();
-            }
-        });
-    }
-
-    private void closeSocket() {
-        try { if (socket != null) socket.close(); }
-        catch (IOException e) { /* 이미 닫힌 연결 */ }
-    }
-
     public void requestClose() {
         if (connected && !roomId.isEmpty()) {
             int result = JOptionPane.showConfirmDialog(this, "방을 나가고 접속을 종료할까요?",
@@ -218,7 +176,7 @@ public class JavaChatClientView extends JFrame {
         if (connected) sendCommand("/exit");
         closing = true;
         connected = false;
-        closeSocket();
+        connection.close();
         gamePanel.stopTimer();
         dispose();
     }
