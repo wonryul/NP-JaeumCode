@@ -1,58 +1,88 @@
 import java.awt.Color;
 import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
+import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.image.BufferedImage;
+import java.util.function.IntConsumer;
+import javax.swing.BorderFactory;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
 import javax.swing.JPanel;
+import javax.swing.border.Border;
 
-// 더미는 표시만 한다. 카드 가져오기 요청은 GamePanel의 버튼에서 보낸다.
+// 슬롯 버튼으로 더미에서 카드를 선택하고, 뽑기는 GamePanel의 버튼에서 확정한다.
 public class DeckPilePanel extends JPanel {
     private static final long serialVersionUID = 1L;
-    final DeckDisplayState display = new DeckDisplayState();
-    private static final int[] ANGLES = {-15, 12, -9, 13, -12, 10, 14, -13, 8, -11, 13, -8, -10, 14, -12, 11, -14, 9};
-    private static final int[] JITTER = {0, 9, -8, 6, -5, 2, 15, -6, 12, -9, 7, -3, -4, 11, -10, 9, -7, 4};
+    private static final Color MASKED_COLOR = new Color(144, 125, 99);
+    private static final Border MASKED_BORDER = BorderFactory.createLineBorder(new Color(111, 75, 37));
+    private final ImageIcon blackBack;
+    private final ImageIcon whiteBack;
+    private final Border selectedBorder;
+    private final DeckDisplayState display;
+    private final IntConsumer onSelect;
 
-    public DeckPilePanel() { setOpaque(false); }
+    public DeckPilePanel(DeckDisplayState display, double scale, IntConsumer onSelect) {
+        this.display = display;
+        this.onSelect = onSelect;
+        int columnGap = (int)Math.round(64 * scale);
+        int rowGap = (int)Math.round(8 * scale);
+        int cardHeight = Math.max(1, (int)Math.round(40 * scale));
+        blackBack = cardBackIcon(GuiAssets.BLACK_CARD, cardHeight);
+        whiteBack = cardBackIcon(GuiAssets.WHITE_CARD, cardHeight);
+        setLayout(new GridLayout(0, 6, columnGap, rowGap));
+        setBorder(BorderFactory.createEmptyBorder(rowGap / 2, columnGap / 2, rowGap / 2, columnGap / 2));
+        selectedBorder = BorderFactory.createLineBorder(GuiAssets.GOLD, Math.max(2, (int)Math.round(3 * scale)));
+        setOpaque(false);
+    }
 
-    public void update(long seed, int total, int black, int white) {
-        display.update(seed, total, black, white);
+    private static ImageIcon cardBackIcon(BufferedImage card, int height) {
+        int width = Math.max(1, Math.round(height * card.getWidth() / (float)card.getHeight()));
+        return GuiAssets.icon(card, width, height);
+    }
+
+    private JButton createSlotButton(int slot) {
+        JButton button = new JButton();
+        button.setContentAreaFilled(false);
+        button.setMargin(new Insets(0, 0, 0, 0));
+        button.setBackground(MASKED_COLOR);
+        String label = "더미 " + slot + "번";
+        button.setToolTipText(label);
+        button.getAccessibleContext().setAccessibleName(label);
+        button.addActionListener(event -> onSelect.accept(slot));
+        return button;
+    }
+
+    void refreshSlots(boolean canDraw) {
+        if (getComponentCount() != display.slots.length) {
+            removeAll();
+            for (int slot = 1; slot <= display.slots.length; slot++) add(createSlotButton(slot));
+            revalidate();
+        }
+        for (int i = 0; i < display.slots.length; i++) {
+            JButton button = (JButton)getComponent(i);
+            String state = display.slots[i];
+            ImageIcon back = null;
+            if ("BLACK".equals(state)) back = blackBack;
+            else if ("WHITE".equals(state)) back = whiteBack;
+            button.setIcon(back);
+            button.setDisabledIcon(back);
+            button.setOpaque(back == null);
+            Border border = back == null ? MASKED_BORDER : null;
+            button.setBorder(display.selectedSlot == i + 1 ? selectedBorder : border);
+            button.setEnabled(canDraw && display.isAvailable(i + 1));
+            // GridLayout은 숨긴 버튼의 칸도 유지한다.
+            button.setVisible(!"EMPTY".equals(state));
+        }
         repaint();
     }
 
+    @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-        if (display.remaining() <= 0) {
-            String text = "게임 시작 후 카드가 표시됩니다.";
-            if (display.remaining() == 0) text = "카드 더미가 비었습니다.";
-            g.setColor(new Color(111, 75, 37));
-            g.setFont(GuiAssets.font(Math.max(11, getHeight() / 12), false));
-            g.drawString(text, Math.max(8, (getWidth() - g.getFontMetrics().stringWidth(text)) / 2), getHeight() / 2);
-            return;
-        }
-        int rows = Math.max(3, (display.slots.size() + 5) / 6);
-        double cellWidth = getWidth() / 6.0;
-        double cellHeight = getHeight() / (double)rows;
-        int cardHeight = (int)(cellHeight * 0.78);
-        int cardWidth = cardHeight * 2 / 3;
-        for (int i = 0; i < display.slots.size(); i++) {
-            String color = display.slots.get(i);
-            if (color == null) continue;
-            double centerX = (i % 6 + 0.5) * cellWidth + JITTER[i % JITTER.length] * getWidth() / 580.0;
-            double centerY = (i / 6 + 0.5) * cellHeight + (i % 3 - 1) * cellHeight * 0.08;
-            Graphics2D card = (Graphics2D)g.create();
-            card.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            card.translate(centerX, centerY);
-            card.rotate(Math.toRadians(ANGLES[i % ANGLES.length]));
-            if (color.equals("UNKNOWN")) {
-                card.setColor(new Color(144, 125, 99));
-                card.fillRoundRect(-cardWidth / 2, -cardHeight / 2, cardWidth, cardHeight, 5, 5);
-            } else {
-                BufferedImage image = GuiAssets.WHITE_CARD;
-                if (color.equals("BLACK")) image = GuiAssets.BLACK_CARD;
-                card.drawImage(image, -cardWidth / 2, -cardHeight / 2, cardWidth / 2, cardHeight / 2,
-                        77, 90, 948, 1448, null);
-            }
-            card.dispose();
-        }
+        if (display.remaining > 0) return;
+        String text = display.remaining == 0 ? "카드 더미가 비었습니다." : "게임 시작 후 카드가 표시됩니다.";
+        g.setColor(new Color(111, 75, 37));
+        g.setFont(GuiAssets.font(Math.max(11, getHeight() / 12), false));
+        g.drawString(text, Math.max(8, (getWidth() - g.getFontMetrics().stringWidth(text)) / 2), getHeight() / 2);
     }
 }
