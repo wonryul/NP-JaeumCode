@@ -112,7 +112,10 @@ public class GamePanel extends JPanel {
         deckTitle.setHorizontalAlignment(SwingConstants.LEFT);
         skin(GuiAssets.LOBBY_ROW, 222, 621, 92, 36);
         deckLabel = label("—", 222, 621, 92, 36, 23, GuiAssets.GOLD);
-        deckPilePanel = new DeckPilePanel();
+        deckPilePanel = new DeckPilePanel(client.deckDisplay, slot -> {
+            client.deckDisplay.selectedSlot = slot;
+            refreshActions();
+        });
         put(deckPilePanel, 25, 659, 580, 158);
 
         statusLabel = new JTextArea("서버에 접속하는 중입니다…");
@@ -335,9 +338,7 @@ public class GamePanel extends JPanel {
         roomLabel.setToolTipText(client.roomId + " · " + client.roomName);
         countLabel.setText(client.members.size() + " / " + client.capacity);
         deckLabel.setText("—");
-        if (client.deckCount >= 0) deckLabel.setText(client.deckCount + "장");
-        long seed = client.roomId.hashCode() * 31L + client.deckGameId;
-        deckPilePanel.update(seed, client.deckCount, client.deckBlackCount, client.deckWhiteCount);
+        if (client.deckDisplay.remaining >= 0) deckLabel.setText(client.deckDisplay.remaining + "장");
         turnLabel.setText("대기 중");
         if (client.turnPhase.equals("PLACING_JOKERS")) turnLabel.setText("초기 배치");
         else if (client.roomState.equals("FINISHED")) turnLabel.setText("게임 종료");
@@ -498,6 +499,10 @@ public class GamePanel extends JPanel {
         boolean online = client.connected;
         boolean lobby = client.roomId.isEmpty();
         boolean playing = !client.ownPlayerId.isEmpty() && !client.roomState.equals("WAITING");
+        boolean canDraw = online && client.roomState.equals("PLAYING") && client.isMyTurn()
+                && client.turnPhase.equals("WAIT_DRAW") && !client.actionPending;
+        deckPilePanel.setEnabled(canDraw);
+        deckPilePanel.repaint();
         for (JButton action : actions) { action.setEnabled(false); action.setForeground(GuiAssets.IVORY); }
         if (!playing) {
             actions[0].setText("카드 뽑기"); actions[1].setText("추리 실행");
@@ -507,7 +512,10 @@ public class GamePanel extends JPanel {
         } else {
             actions[0].setText("카드 뽑기"); actions[1].setText("추리 실행");
             actions[2].setText("턴 종료"); actions[3].setText("방 나가기");
-            actions[0].setEnabled(online && client.isMyTurn() && client.turnPhase.equals("WAIT_DRAW") && !client.actionPending);
+            if (client.deckDisplay.isAvailable(client.deckDisplay.selectedSlot)) {
+                actions[0].setText("카드 뽑기 (" + client.deckDisplay.selectedSlot + "번)");
+                actions[0].setEnabled(canDraw);
+            }
             actions[1].setEnabled(canGuess() && !client.selectedTarget.isEmpty()
                     && !client.selectedConsonant.isEmpty() && !client.actionPending);
             if (client.isMyTurn() && client.turnPhase.equals("CHOOSE_PENALTY")) {
@@ -584,8 +592,9 @@ public class GamePanel extends JPanel {
                         sendAction("/READY " + value);
                     }
                 } else {
-                    if (index == 0) sendAction("/DRAW");
-                    else if (index == 1) {
+                    if (index == 0) {
+                        if (actions[0].isEnabled()) sendAction("/DRAW " + client.deckDisplay.selectedSlot);
+                    } else if (index == 1) {
                         if (client.turnPhase.equals("CHOOSE_PENALTY")) sendAction("/REVEAL_PENALTY " + client.selectedTarget);
                         else sendAction("/GUESS " + client.selectedTarget + " " + client.selectedConsonant);
                     } else if (index == 2) sendAction("/TURN_END");

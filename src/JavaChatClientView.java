@@ -36,10 +36,7 @@ public class JavaChatClientView extends JFrame {
     String winnerId = "";
     int capacity = 2;
     int initialCardCount = 6;
-    int deckCount = -1;
-    int deckBlackCount = -1;
-    int deckWhiteCount = -1;
-    long deckGameId = -1;
+    final DeckDisplayState deckDisplay = new DeckDisplayState();
     boolean guessedCorrectly;
     long displayDeadline;
     String timerPlayer = "";
@@ -311,21 +308,12 @@ public class JavaChatClientView extends JFrame {
                 if (card.id.equals(selectedTarget) && card.open) selectedTarget = "";
                 break;
             case "/DECK_COUNT":
-                if (p.length >= 3 && sameRoom(p[1]) && !ownPlayerId.isEmpty()) deckCount = Integer.parseInt(p[2]);
+                if (p.length >= 3 && sameRoom(p[1]) && !ownPlayerId.isEmpty()) deckDisplay.remaining = Integer.parseInt(p[2]);
                 break;
             case "/DECK_STATE":
-                if (p.length < 6 || !sameRoom(p[1]) || ownPlayerId.isEmpty()) return;
-                long gameId = Long.parseLong(p[2]);
-                int total = Integer.parseInt(p[3]);
-                int black = Integer.parseInt(p[4]);
-                int white = Integer.parseInt(p[5]);
-                boolean hidden = black == -1 && white == -1;
-                if (gameId < deckGameId || total < 0 || total > 30) return;
-                if (!hidden && (black < 0 || white < 0 || black + white != total)) return;
-                deckGameId = gameId;
-                deckCount = total;
-                deckBlackCount = black;
-                deckWhiteCount = white;
+                if ((p.length != 6 && p.length != 7) || !sameRoom(p[1]) || ownPlayerId.isEmpty()) return;
+                deckDisplay.update(Long.parseLong(p[2]), Integer.parseInt(p[3]), Integer.parseInt(p[4]),
+                        Integer.parseInt(p[5]), p.length == 7 ? p[6] : null);
                 break;
             case "/JOKER_PLACEMENT":
                 if (p.length < 3 || !sameRoom(p[1])) return;
@@ -334,12 +322,13 @@ public class JavaChatClientView extends JFrame {
                 break;
             case "/TURN":
                 if (p.length < 4 || !sameRoom(p[1])) return;
+                if (!turnPlayerId.equals(p[2]) || !p[3].equals("WAIT_DRAW")) deckDisplay.selectedSlot = 0;
                 if (!turnPlayerId.equals(p[2]) || p[3].equals("WAIT_DRAW") || p[3].equals("GUESS_NO_DRAW")) {
                     guessedCorrectly = false; selectedTarget = "";
                 }
                 turnPlayerId = p[2]; turnPhase = p[3]; actionPending = false;
                 if (isMyTurn()) {
-                    if (turnPhase.equals("WAIT_DRAW")) gamePanel.setStatus("내 차례입니다. 카드 뽑기를 눌러 주세요.");
+                    if (turnPhase.equals("WAIT_DRAW")) gamePanel.setStatus("내 차례입니다. 더미에서 카드 한 장을 선택한 뒤 카드 뽑기를 눌러 주세요.");
                     else if (turnPhase.equals("CHOOSE_PENALTY")) gamePanel.setStatus("추리에 실패했습니다. 공개할 내 카드 한 장을 선택해 주세요.");
                     else gamePanel.setStatus("상대 카드와 자음을 선택해 추리하세요. 뽑은 카드의 위치도 선택할 수 있습니다.");
                 } else gamePanel.setStatus(playerName(turnPlayerId) + "님의 차례입니다.");
@@ -416,7 +405,8 @@ public class JavaChatClientView extends JFrame {
         case "ALREADY_DRAWN": return "이번 차례에는 이미 카드를 뽑았습니다.";
         case "CORRECT_GUESS_REQUIRED": return "한 번 이상 추리에 성공한 뒤 턴을 종료할 수 있습니다.";
         case "TURN_EXPIRED": return "제한 시간이 끝났습니다. 서버의 다음 차례 안내를 기다려 주세요.";
-        case "INVALID_SLOT": return "그 위치에는 배치할 수 없습니다.";
+        case "INVALID_SLOT": return "선택할 수 없는 위치입니다.";
+        case "EMPTY_SLOT": return "이미 카드를 뽑은 더미 슬롯입니다.";
         case "PENALTY_REQUIRED": return "공개할 내 카드 한 장을 선택해 주세요.";
         case "ALREADY_OPEN": return "이미 공개된 카드입니다.";
         case "INVALID_TARGET": return "추리할 상대 카드를 다시 선택해 주세요.";
@@ -428,7 +418,7 @@ public class JavaChatClientView extends JFrame {
     void resetGame() {
         players.clear(); cards.clear(); validSlots.clear();
         ownPlayerId = ""; turnPlayerId = ""; turnPhase = "NONE"; winnerId = "";
-        deckCount = -1; deckBlackCount = -1; deckWhiteCount = -1; deckGameId = -1;
+        deckDisplay.reset();
         displayDeadline = 0; timerPlayer = "";
         selectedTarget = ""; selectedPlacement = ""; selectedConsonant = ""; selectedSlot = -1;
         guessedCorrectly = false; actionPending = false;

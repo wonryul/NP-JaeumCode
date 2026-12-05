@@ -278,6 +278,7 @@ public class JavaChatServer extends JFrame {
         String winnerPlayerId = "";
         Vector<GamePlayer> gamePlayers = new Vector<>();
         Vector<Card> deck = new Vector<>();
+        Card[] deckSlots = new Card[0]; // 더미의 1번 칸은 인덱스 0, 뽑힌 칸은 null
         String turnPlayerId = "";
         String turnPhase = "NONE"; // NONE, PLACING_JOKERS, WAIT_DRAW, DRAW_DONE, GUESS_NO_DRAW, CHOOSE_PENALTY, TURN_FINISHED
         boolean guessedCorrectlyThisTurn;
@@ -348,6 +349,7 @@ public class JavaChatServer extends JFrame {
                 jokerPlacementTask = null;
             }
             deck.clear();
+            deckSlots = new Card[0];
             for (int i = 0; i < gamePlayers.size(); i++) {
                 GamePlayer player = gamePlayers.get(i);
                 player.hand.clear();
@@ -623,6 +625,7 @@ public class JavaChatServer extends JFrame {
                     room.deck = GameRoom.createDeck();
                     CardTest.dealInitialCards(room.deck, room.gamePlayers.get(0).hand,
                             room.gamePlayers.get(1).hand, INITIAL_CARD_COUNT);
+                    room.deckSlots = room.deck.toArray(new Card[0]);
                     for (int i = 0; i < room.gamePlayers.size(); i++) {
                         GamePlayer player = room.gamePlayers.get(i);
                         Vector<Card> normalCards = new Vector<>();
@@ -721,7 +724,7 @@ public class JavaChatServer extends JFrame {
                     + "님(" + firstPlayer.playerId + ")입니다. "
                     + (GUESS_NO_DRAW.equals(room.turnPhase)
                         ? "남은 카드가 없어 /GUESS 카드ID 자음으로 바로 추리합니다.\n"
-                        : "/DRAW로 카드 한 장을 가져올 수 있습니다.\n"));
+                        : "/DRAW 더미슬롯번호로 카드 한 장을 가져올 수 있습니다. 번호는 1부터 시작합니다.\n"));
         }
 
         private void WriteDeckState(GameRoom room) {
@@ -729,22 +732,29 @@ public class JavaChatServer extends JFrame {
             int white = 0;
             int total;
             long gameId;
+            StringJoiner slots = new StringJoiner(",");
             synchronized (rooms) {
-                for (Card card : room.deck) {
-                    if (card.getColor().equals("BLACK")) black++;
-                    else if (card.getColor().equals("WHITE")) white++;
-                }
                 total = room.deck.size();
                 gameId = room.gameId;
                 if (room.turnPhase.equals(PLACING_JOKERS)) {
                     black = -1;
                     white = -1;
+                } else {
+                    for (Card card : room.deckSlots) {
+                        if (card == null) {
+                            slots.add("EMPTY");
+                        } else {
+                            slots.add(card.getColor());
+                            if (card.getColor().equals("BLACK")) black++;
+                            else white++;
+                        }
+                    }
                 }
             }
-            // 기존 총장수 응답과 색상별 장수를 한 묶음으로 보낸다.
+            // 초기 조커 배치 중에는 슬롯 색상 목록 자체를 보내지 않는다.
             WriteRoom(room, "/DECK_COUNT " + room.roomID + " " + total + "\n"
                     + "/DECK_STATE " + room.roomID + " " + gameId + " " + total
-                    + " " + black + " " + white + "\n");
+                    + " " + black + " " + white + (slots.length() == 0 ? "" : " " + slots) + "\n");
         }
 
         private String TurnMessage(GameRoom room) {
@@ -834,7 +844,7 @@ public class JavaChatServer extends JFrame {
             }
         }
 
-        public void RequestDraw() {
+        public void RequestDraw(int deckSlot) {
             GameRoom room;
             synchronized (rooms) {
                 room = currentRoom;
@@ -884,17 +894,20 @@ public class JavaChatServer extends JFrame {
                     } else if (!room.turnPhase.equals("WAIT_DRAW")) {
                         errorCode = "ALREADY_DRAWN";
                         errorMessage = "이번 차례에 이미 카드를 가져왔습니다.";
+                    } else if (deckSlot < 1 || deckSlot > room.deckSlots.length) {
+                        errorCode = "INVALID_SLOT";
+                        errorMessage = "더미 슬롯 번호가 범위를 벗어났습니다.";
+                    } else if (room.deckSlots[deckSlot - 1] == null) {
+                        errorCode = "EMPTY_SLOT";
+                        errorMessage = "이미 카드를 뽑은 더미 슬롯입니다.";
                     } else {
-                        Card card = CardTest.takeCard(room.deck);
-                        if (card == null) {
-                            errorCode = "DECK_EMPTY";
-                            errorMessage = "남은 카드가 없습니다.";
-                        } else {
-                            player.drawnCard = card;
-                            player.selectedDrawnSlot = -1;
-                            room.guessedCorrectlyThisTurn = false;
-                            room.turnPhase = "DRAW_DONE";
-                        }
+                        Card card = room.deckSlots[deckSlot - 1];
+                        room.deck.remove(card);
+                        room.deckSlots[deckSlot - 1] = null;
+                        player.drawnCard = card;
+                        player.selectedDrawnSlot = -1;
+                        room.guessedCorrectlyThisTurn = false;
+                        room.turnPhase = "DRAW_DONE";
                     }
                 }
                 if (!errorCode.isEmpty()) {
@@ -1546,11 +1559,15 @@ public class JavaChatServer extends JFrame {
                             break;
 
                         case "/DRAW":
-                            if (args.length != 2) {
+                            if (args.length != 3) {
                                 WriteOne("/ERROR DRAW BAD_FORMAT\n");
                                 break;
                             }
-                            RequestDraw();
+                            try {
+                                RequestDraw(Integer.parseInt(args[2]));
+                            } catch (NumberFormatException e) {
+                                WriteOne("/ERROR DRAW BAD_FORMAT\n");
+                            }
                             break;
 
                         case "/GUESS":
@@ -1597,7 +1614,7 @@ public class JavaChatServer extends JFrame {
                         default: // 일반 메시지 처리
                             if (args[1].startsWith("/")) {
                                 WriteOne("알 수 없는 명령어입니다. /ROOM_LIST, /ROOM_CREATE, /ROOM_ENTER, /ROOM_LEAVE, "
-                                        + "/READY, /PLACE_JOKER, /DRAW, /GUESS, /PLACE_DRAWN, /TURN_END, /REVEAL_PENALTY를 확인해 주세요.\n");
+                                        + "/READY, /PLACE_JOKER, /DRAW 더미슬롯번호, /GUESS, /PLACE_DRAWN, /TURN_END, /REVEAL_PENALTY를 확인해 주세요.\n");
                             } else {
                                 GameRoom chatRoom;
                                 synchronized (rooms) { chatRoom = currentRoom; }
