@@ -19,8 +19,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.Timer;
 
-
-// 서버에서 받은 정보를 보여 주며 카드 정렬이나 승패를 다시 판정하지 않는다.
+// 서버 응답을 표시하고 버튼 입력을 기존 명령 전송에 연결한다.
 public class GamePanel extends JPanel {
     private static final long serialVersionUID = 1L;
     private final JavaChatClientView client;
@@ -31,8 +30,8 @@ public class GamePanel extends JPanel {
     private final JPanel[] cardRows = new JPanel[4];
     private final JPanel[] extras = new JPanel[4];
     private static final int CARDS_PER_ROW = 8;
-    private static final int CARD_AREA_WIDTH = 677;
-    private static final int CARD_AREA_HEIGHT = 184;
+    private static final int CARD_AREA_WIDTH = 624;
+    private static final int CARD_AREA_HEIGHT = 172;
     private final JButton[] actions = new JButton[4];
     private final JButton[] consonantButtons = new JButton[15];
     private final JLabel roomLabel;
@@ -40,10 +39,12 @@ public class GamePanel extends JPanel {
     private final JLabel deckLabel;
     private final JLabel turnLabel;
     private final JLabel timeLabel;
-    private final JLabel statusLabel;
+    private final JTextArea statusLabel;
     private final JLabel selectionLabel;
     private final JTextArea chatArea;
     private final JTextField chatInput;
+    private final DeckPilePanel deckPilePanel;
+    private final JPanel board;
     private final Timer timer;
     private final Myaction listener = new Myaction();
     private final String[] consonants = {"ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ", "JOKER"};
@@ -55,37 +56,111 @@ public class GamePanel extends JPanel {
         setLayout(null);
         setBackground(GuiAssets.INK);
 
-        roomLabel = label("접속 대기", 1348, 18, 145, 42, 19, GuiAssets.IVORY);
-        countLabel = label("0 / 2", 1563, 18, 107, 42, 20, GuiAssets.IVORY);
-        deckLabel = label("—", 1635, 142, 107, 38, 24, GuiAssets.GOLD);
-        turnLabel = label("대기 중", 1610, 211, 127, 36, 20, GuiAssets.GOLD);
-        timeLabel = label("—", 1630, 269, 105, 37, 25, GuiAssets.IVORY);
-        JButton close = clearButton("", "CLOSE", 1707, 16, 44, 43);
-        close.setToolTipText("접속 종료");
+        board = new ImagePanel(GuiAssets.GAME_PAPER) {
+            private static final long serialVersionUID = 1L;
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D lines = (Graphics2D)g.create();
+                lines.setColor(new Color(118, 76, 36, 160));
+                lines.drawLine(px(665), px(16), px(665), px(568));
+                lines.drawLine(px(16), px(292), px(1314), px(292));
+                String id = client.turnPlayerId;
+                if (!client.winnerId.isEmpty()) id = client.winnerId;
+                int seat = seatFor(id);
+                if (seat >= 0) {
+                    int x = 11 + (seat % 2) * 665;
+                    int y = 11 + (seat / 2) * 292;
+                    lines.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    lines.setColor(new Color(255, 215, 66));
+                    lines.setStroke(new BasicStroke(px(3)));
+                    lines.drawRoundRect(px(x), px(y), px(643), px(270), px(12), px(12));
+                }
+                lines.dispose();
+            }
+        };
+        put(board, 10, 10, 1330, 584);
 
         for (int i = 0; i < 4; i++) {
-            int x = 0;
-            int y = 0;
-            if (i % 2 == 1) x = 691;
-            if (i >= 2) y = 269;
-            int nameX = 54;
-            int nameY = 118;
-            if (i % 2 == 1) nameX = 737;
-            if (i >= 2) nameY = 392;
-            if (i == 3) nameX = 743;
-            names[i] = label("대기중…", nameX, nameY, 139, 34, 18, GuiAssets.IVORY);
-            playerStates[i] = label("", 275 + x, 140 + y, 240, 31, 17, GuiAssets.INK);
-            extraLabels[i] = label("", 528 + x, 107 + y, 160, 20, 12, GuiAssets.INK);
+            int x = 10 + (i % 2) * 665;
+            int y = 10 + (i / 2) * 292;
+            names[i] = label("대기중…", x + 28, y + 22, 205, 40, 18, GuiAssets.IVORY);
+            names[i].setIcon(GuiAssets.icon(GuiAssets.GAME_NAMEPLATE, px(205), px(40)));
+            names[i].setHorizontalTextPosition(SwingConstants.CENTER);
+            names[i].setVerticalTextPosition(SwingConstants.CENTER);
+            playerStates[i] = label("", x + 250, y + 27, 180, 30, 17, GuiAssets.INK);
+            extraLabels[i] = label("", x + 482, y + 17, 160, 20, 12, GuiAssets.INK);
             extras[i] = new JPanel(null);
             extras[i].setOpaque(false);
-            put(extras[i], 528 + x, 129 + y, 160, 95);
+            put(extras[i], x + 482, y + 39, 160, 60);
             cardRows[i] = new JPanel(null);
             cardRows[i].setOpaque(false);
-            int cardX = 30;
-            if (i % 2 == 1) cardX = 735;
-            put(cardRows[i], cardX, 169 + y, CARD_AREA_WIDTH, CARD_AREA_HEIGHT);
+            put(cardRows[i], x + 20, y + 105, CARD_AREA_WIDTH, CARD_AREA_HEIGHT);
         }
 
+        ImagePanel utility = new ImagePanel(GuiAssets.GAME_PAPER) {
+            private static final long serialVersionUID = 1L;
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                g.setColor(new Color(118, 76, 36, 150));
+                g.drawLine(px(615), px(20), px(615), px(252));
+            }
+        };
+        put(utility, 10, 605, 1330, 272);
+        JLabel deckIcon = label("", 30, 619, 38, 40, 18, GuiAssets.INK);
+        deckIcon.setIcon(GuiAssets.icon(GuiAssets.GAME_DECK_ICON, px(38), px(40)));
+        JLabel deckTitle = label("남은 카드", 77, 619, 135, 40, 24, GuiAssets.INK);
+        deckTitle.setHorizontalAlignment(SwingConstants.LEFT);
+        skin(GuiAssets.LOBBY_ROW, 222, 621, 92, 36);
+        deckLabel = label("—", 222, 621, 92, 36, 23, GuiAssets.GOLD);
+        deckPilePanel = new DeckPilePanel();
+        put(deckPilePanel, 25, 659, 580, 158);
+
+        statusLabel = new JTextArea("서버에 접속하는 중입니다…");
+        statusLabel.setEditable(false);
+        statusLabel.setFocusable(false);
+        statusLabel.setOpaque(false);
+        statusLabel.setLineWrap(true);
+        statusLabel.setWrapStyleWord(true);
+        statusLabel.setForeground(GuiAssets.INK);
+        statusLabel.setFont(GuiAssets.font(px(17), true));
+        put(statusLabel, 650, 618, 650, 48);
+        selectionLabel = label("상대 카드 선택 → 자음 선택", 650, 835, 650, 28, 17, GuiAssets.INK);
+        selectionLabel.setHorizontalAlignment(SwingConstants.LEFT);
+        for (int i = 0; i < consonants.length; i++) {
+            JButton key;
+            if (i == 14) {
+                key = new JokerButton();
+                put(key, 1210, 676, 92, 140);
+            } else {
+                key = new ImageButton(consonants[i], GuiAssets.LOBBY_INPUT, GuiAssets.LOBBY_INPUT);
+                put(key, 650 + (i % 7) * 78, 676 + (i / 7) * 76, 68, 64);
+            }
+            key.setActionCommand("LETTER " + consonants[i]);
+            key.setFont(GuiAssets.font(px(31), true));
+            key.setForeground(GuiAssets.INK);
+            key.setBorderPainted(true);
+            key.setToolTipText(i == 14 ? "조커 추리" : consonants[i] + " 추리");
+            key.addActionListener(listener);
+            consonantButtons[i] = key;
+        }
+
+        skin(GuiAssets.LOBBY_ROW, 1360, 20, 180, 48);
+        skin(GuiAssets.LOBBY_ROW, 1550, 20, 144, 48);
+        roomLabel = label("방 대기", 1370, 22, 160, 44, 20, GuiAssets.IVORY);
+        put(new StatusIcon(false), 1565, 31, 30, 28);
+        countLabel = label("0 / 2", 1598, 22, 86, 44, 20, GuiAssets.IVORY);
+        JButton close = clearButton("×", "CLOSE", 1710, 20, 48, 48);
+        close.setToolTipText("접속 종료");
+        skin(GuiAssets.LOBBY_ROW, 1360, 90, 398, 60);
+        label("▶  현재 턴", 1372, 100, 146, 40, 21, GuiAssets.GOLD);
+        turnLabel = label("대기 중", 1520, 100, 225, 40, 22, GuiAssets.GOLD);
+        skin(GuiAssets.LOBBY_ROW, 1360, 160, 398, 60);
+        put(new StatusIcon(true), 1378, 175, 26, 29);
+        label("남은 시간", 1413, 170, 133, 40, 21, GuiAssets.IVORY);
+        timeLabel = label("—", 1565, 170, 172, 40, 26, GuiAssets.IVORY);
+        skin(GuiAssets.LOBBY_ROW, 1360, 235, 398, 340);
+        JLabel chatTitle = label("채팅", 1380, 249, 80, 38, 25, GuiAssets.IVORY);
+        chatTitle.setHorizontalAlignment(SwingConstants.LEFT);
         chatArea = new JTextArea();
         chatArea.setEditable(false);
         chatArea.setLineWrap(true);
@@ -97,41 +172,26 @@ public class GamePanel extends JPanel {
         chatScroll.setOpaque(false);
         chatScroll.getViewport().setOpaque(false);
         chatScroll.setBorder(BorderFactory.createEmptyBorder());
-        put(chatScroll, 1466, 392, 275, 145);
+        put(chatScroll, 1380, 299, 354, 203);
+        skin(GuiAssets.LOBBY_INPUT, 1377, 519, 364, 40);
         chatInput = new JTextField();
         chatInput.setOpaque(false);
         chatInput.setBorder(BorderFactory.createEmptyBorder());
-        chatInput.setForeground(GuiAssets.IVORY);
-        chatInput.setCaretColor(GuiAssets.GOLD);
+        chatInput.setForeground(GuiAssets.INK);
+        chatInput.setCaretColor(GuiAssets.INK);
         chatInput.setFont(GuiAssets.font(px(17), false));
         chatInput.setActionCommand("CHAT");
         chatInput.addActionListener(listener);
-        put(chatInput, 1470, 563, 230, 36);
-        JButton send = clearButton("", "CHAT", 1705, 558, 40, 44);
-        send.setToolTipText("채팅 보내기");
+        put(chatInput, 1386, 522, 300, 33);
+        clearButton("→", "CHAT", 1690, 520, 42, 37).setForeground(GuiAssets.INK);
 
-        statusLabel = label("서버에 접속하는 중입니다…", 36, 658, 1700, 30, 19, GuiAssets.INK);
-        statusLabel.setHorizontalAlignment(SwingConstants.LEFT);
-        selectionLabel = label("상대 카드 선택 → 자음 선택", 35, 706, 270, 32, 17, GuiAssets.INK);
-        for (int i = 0; i < consonants.length; i++) {
-            String text = consonants[i];
-            if (text.equals("JOKER")) text = "조커";
-            JButton key = new JButton(text);
-            key.setActionCommand("LETTER " + consonants[i]);
-            key.setFont(GuiAssets.font(px(22), true));
-            key.setForeground(GuiAssets.INK);
-            key.setBackground(new Color(242, 214, 160));
-            key.setFocusPainted(false);
-            key.setMargin(new java.awt.Insets(0, 0, 0, 0));
-            key.addActionListener(listener);
-            put(key, 330 + i * 76, 699, 66, 43);
-            consonantButtons[i] = key;
-        }
-        int[] actionX = {173, 510, 846, 1172};
-        int[] actionW = {296, 296, 286, 284};
-        for (int i = 0; i < actions.length; i++) {
-            actions[i] = clearButton("", "ACTION " + i, actionX[i], 786, actionW[i], 63);
-        }
+        actions[0] = imageButton("카드 뽑기", "ACTION 0", 225, 831, 180, 33, 17);
+        actions[1] = imageButton("추리 실행", "ACTION 1", 1360, 592, 398, 64, 26);
+        JButton hint = imageButton("힌트", "HINT", 1360, 668, 398, 64, 26);
+        hint.setEnabled(false);
+        hint.setToolTipText("힌트 기능 준비 중");
+        actions[2] = imageButton("준비하기", "ACTION 2", 1360, 744, 398, 64, 26);
+        actions[3] = imageButton("방 나가기", "ACTION 3", 1360, 836, 398, 34, 17);
         timer = new Timer(200, new ActionListener() {
             public void actionPerformed(ActionEvent e) { updateTime(); }
         });
@@ -139,11 +199,15 @@ public class GamePanel extends JPanel {
         refresh();
     }
 
-    private int px(double value) { return Math.max(1, (int) Math.round(value * scale)); }
+    private int px(double value) { return Math.max(1, (int)Math.round(value * scale)); }
 
     private void put(java.awt.Component component, int x, int y, int w, int h) {
         component.setBounds(px(x), px(y), px(w), px(h));
-        add(component);
+        add(component, 0);
+    }
+
+    private void skin(BufferedImage image, int x, int y, int w, int h) {
+        put(new ImagePanel(image), x, y, w, h);
     }
 
     private JLabel label(String text, int x, int y, int w, int h, int size, Color color) {
@@ -154,37 +218,72 @@ public class GamePanel extends JPanel {
         return label;
     }
 
-    private JButton clearButton(String text, String command, int x, int y, int w, int h) {
-        JButton button = new JButton(text);
+    private JButton imageButton(String text, String command, int x, int y, int w, int h, int size) {
+        JButton button = new ImageButton(text, GuiAssets.LOBBY_ROW, GuiAssets.LOBBY_DISABLED);
         button.setActionCommand(command);
-        button.setFont(GuiAssets.font(px(24), true));
-        button.setForeground(GuiAssets.IVORY);
-        button.setContentAreaFilled(false);
-        button.setBorderPainted(false);
-        button.setFocusPainted(false);
+        button.setFont(GuiAssets.font(px(size), true));
+        button.setForeground(GuiAssets.GOLD);
         button.addActionListener(listener);
         put(button, x, y, w, h);
         return button;
     }
 
-    protected void paintComponent(Graphics g) {
-        super.paintComponent(g);
-        g.drawImage(GuiAssets.BOARD, 0, 0, getWidth(), getHeight(), null);
-        // 고정 이미지 위에서 현재 차례에 해당하는 칸만 강조한다.
-        String highlightId = client.turnPlayerId;
-        if (!client.winnerId.isEmpty()) highlightId = client.winnerId;
-        int seat = seatFor(highlightId);
-        if (seat >= 0 && !highlightId.isEmpty()) {
-            int x = 25;
-            int y = 103;
-            if (seat % 2 == 1) x += 710;
-            if (seat >= 2) y += 269;
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(new Color(255, 208, 66, 150));
-            g2.setStroke(new BasicStroke(px(3)));
-            g2.drawRoundRect(px(x), px(y), px(674), px(251), px(12), px(12));
-            g2.dispose();
+    private JButton clearButton(String text, String command, int x, int y, int w, int h) {
+        JButton button = new JButton(text);
+        button.setActionCommand(command);
+        button.setFont(GuiAssets.font(px(32), true));
+        button.setForeground(GuiAssets.IVORY);
+        button.setOpaque(false);
+        button.setContentAreaFilled(false);
+        button.setBorderPainted(false);
+        button.setFocusPainted(false);
+        button.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        button.addActionListener(listener);
+        put(button, x, y, w, h);
+        return button;
+    }
+
+    class JokerButton extends ImageButton {
+        private static final long serialVersionUID = 1L;
+        JokerButton() { super("", GuiAssets.LOBBY_INPUT, GuiAssets.LOBBY_INPUT); }
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D text = (Graphics2D)g.create();
+            text.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            text.setColor(GuiAssets.INK);
+            if (!isEnabled()) text.setColor(new Color(126, 110, 89));
+            text.setFont(GuiAssets.font(px(16), true));
+            text.drawString("조커", (getWidth() - text.getFontMetrics().stringWidth("조커")) / 2, px(28));
+            text.setFont(GuiAssets.font(px(52), true));
+            text.drawString("★", (getWidth() - text.getFontMetrics().stringWidth("★")) / 2, px(103));
+            text.dispose();
+        }
+    }
+
+    // 글꼴에 따라 기호가 깨지지 않도록 인원과 모래시계를 도형으로 그린다.
+    class StatusIcon extends JPanel {
+        private static final long serialVersionUID = 1L;
+        private final boolean hourglass;
+        StatusIcon(boolean hourglass) { this.hourglass = hourglass; setOpaque(false); }
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D icon = (Graphics2D)g.create();
+            icon.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            icon.scale(getWidth() / 30.0, getHeight() / 30.0);
+            icon.setColor(GuiAssets.IVORY);
+            icon.setStroke(new BasicStroke(2));
+            if (hourglass) {
+                icon.drawLine(4, 2, 26, 2); icon.drawLine(4, 28, 26, 28);
+                icon.drawPolyline(new int[]{7, 8, 22, 23}, new int[]{3, 8, 22, 27}, 4);
+                icon.drawPolyline(new int[]{23, 22, 8, 7}, new int[]{3, 8, 22, 27}, 4);
+                icon.fillPolygon(new int[]{10, 20, 15}, new int[]{8, 8, 13}, 3);
+                icon.fillPolygon(new int[]{15, 8, 22}, new int[]{20, 26, 26}, 3);
+            } else {
+                icon.fillOval(3, 3, 10, 10); icon.fillOval(18, 6, 8, 8);
+                icon.fillRoundRect(0, 16, 17, 12, 7, 7);
+                icon.fillRoundRect(18, 17, 12, 11, 6, 6);
+            }
+            icon.dispose();
         }
     }
 
@@ -214,6 +313,8 @@ public class GamePanel extends JPanel {
         chatArea.setCaretPosition(chatArea.getDocument().getLength());
     }
 
+    public void clearChat() { chatArea.setText(""); }
+
     public void stopTimer() { timer.stop(); }
 
     private void updateTime() {
@@ -228,11 +329,15 @@ public class GamePanel extends JPanel {
 
     public void refresh() {
         roomLabel.setText("방 선택");
-        if (!client.roomId.isEmpty()) roomLabel.setText(client.roomId);
-        roomLabel.setToolTipText(client.roomName);
+        if (!client.roomId.isEmpty()) {
+            roomLabel.setText(client.roomName.isEmpty() ? client.roomId : client.roomName);
+        }
+        roomLabel.setToolTipText(client.roomId + " · " + client.roomName);
         countLabel.setText(client.members.size() + " / " + client.capacity);
         deckLabel.setText("—");
         if (client.deckCount >= 0) deckLabel.setText(client.deckCount + "장");
+        long seed = client.roomId.hashCode() * 31L + client.deckGameId;
+        deckPilePanel.update(seed, client.deckCount, client.deckBlackCount, client.deckWhiteCount);
         turnLabel.setText("대기 중");
         if (client.turnPhase.equals("PLACING_JOKERS")) turnLabel.setText("초기 배치");
         else if (client.roomState.equals("FINISHED")) turnLabel.setText("게임 종료");
@@ -249,6 +354,7 @@ public class GamePanel extends JPanel {
         }
         for (int i = 0; i < 4; i++) refreshSeat(i);
         refreshActions();
+        board.repaint();
         repaint();
     }
 
@@ -293,14 +399,15 @@ public class GamePanel extends JPanel {
         if (placeholders) count = client.initialCardCount;
         
         int rowCount = Math.max(1, (count + CARDS_PER_ROW - 1) / CARDS_PER_ROW);
-        int cardWidth = 60;
-        int cardHeight = 94;
-        int gap = 20;
+        int cardWidth = 64;
+        int cardHeight = 100;
+        int gap = 12;
         int rowGap = 8;
-        int top = 66; // 8장까지는 원래의 아래쪽 한 줄 위치를 유지한다.
+        int top = (CARD_AREA_HEIGHT - cardHeight) / 2;
         if (rowCount > 1) {
-            cardHeight = Math.min(84, (CARD_AREA_HEIGHT - (rowCount - 1) * rowGap) / rowCount);
+            cardHeight = Math.min(78, (CARD_AREA_HEIGHT - (rowCount - 1) * rowGap) / rowCount);
             cardWidth = cardHeight * 2 / 3;
+            gap = 18;
             top = (CARD_AREA_HEIGHT - rowCount * cardHeight - (rowCount - 1) * rowGap) / 2;
         }
         for (int line = 0; line < rowCount; line++) {
@@ -332,27 +439,15 @@ public class GamePanel extends JPanel {
             JLabel waiting = new JLabel("두 명 모두 준비하면 시작합니다.", SwingConstants.CENTER);
             waiting.setForeground(new Color(112, 74, 36));
             waiting.setFont(GuiAssets.font(px(18), false));
-            waiting.setBounds(0, px(85), px(CARD_AREA_WIDTH), px(40));
+            waiting.setBounds(0, px(60), px(CARD_AREA_WIDTH), px(40));
             row.add(waiting);
         }
         int extraIndex = 0;
-        int columnX = 0;
-        int columnY = 0;
-        if (seat % 2 == 1) columnX = 691;
-        if (seat >= 2) columnY = 269;
-        // 두 줄일 때만 뽑은 카드를 위쪽에 작게 두어 첫 줄과 겹치지 않게 한다.
-        extraLabels[seat].setBounds(px(528 + columnX), px(107 + columnY), px(160), px(20));
-        extras[seat].setBounds(px(528 + columnX), px(129 + columnY), px(160), px(95));
-        if (rowCount > 1) {
-            extraLabels[seat].setBounds(px(438 + columnX), px(105 + columnY), px(88), px(20));
-            extras[seat].setBounds(px(530 + columnX), px(103 + columnY), px(150), px(64));
-        }
         for (JavaChatClientView.ScreenCard card : client.cards) {
             if (!card.owner.equals(id) || card.place.equals("HAND")) continue;
             if (!card.place.equals("DRAWN") && !card.place.equals("UNPLACED")) continue;
             CardButton button = new CardButton(card);
-            button.setBounds(px(20 + extraIndex * 64), 0, px(54), px(84));
-            if (rowCount > 1) button.setBounds(px(8 + extraIndex * 54), 0, px(42), px(64));
+            button.setBounds(px(28 + extraIndex * 50), 0, px(38), px(58));
             extras[seat].add(button);
             extraIndex++;
             extraLabels[seat].setText("뽑은 카드");
@@ -405,11 +500,9 @@ public class GamePanel extends JPanel {
         boolean playing = !client.ownPlayerId.isEmpty() && !client.roomState.equals("WAITING");
         for (JButton action : actions) { action.setEnabled(false); action.setForeground(GuiAssets.IVORY); }
         if (!playing) {
-            actions[0].setText("방 만들기"); actions[1].setText("방 참가");
+            actions[0].setText("카드 뽑기"); actions[1].setText("추리 실행");
             actions[2].setText("준비하기"); actions[3].setText("방 나가기");
             if (client.ownReady()) actions[2].setText("준비 취소");
-            actions[0].setEnabled(online && lobby);
-            actions[1].setEnabled(online && lobby && !client.roomListRequested);
             actions[2].setEnabled(online && !lobby && client.roomState.equals("WAITING") && !client.actionPending);
         } else {
             actions[0].setText("카드 뽑기"); actions[1].setText("추리 실행");
@@ -429,7 +522,7 @@ public class GamePanel extends JPanel {
             consonantButtons[i].setEnabled(canGuess() && !client.actionPending);
             consonantButtons[i].setBorder(BorderFactory.createLineBorder(new Color(120, 85, 44), 1));
             if (consonants[i].equals(client.selectedConsonant)) {
-                consonantButtons[i].setBorder(BorderFactory.createLineBorder(new Color(175, 104, 18), px(3)));
+                consonantButtons[i].setBorder(BorderFactory.createLineBorder(new Color(185, 102, 10), px(3)));
             }
         }
         selectionLabel.setText("상대 카드 → 자음 선택");
@@ -439,20 +532,6 @@ public class GamePanel extends JPanel {
             selectionLabel.setText("카드 선택됨 · " + letter);
         }
         chatInput.setEnabled(online);
-    }
-
-    public void chooseRoom(Vector<JavaChatClientView.RoomChoice> choices) {
-        if (!client.connected || !client.roomId.isEmpty()) return;
-        if (choices.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "생성된 방이 없습니다. 방 만들기로 먼저 만들어 주세요.");
-            return;
-        }
-        Object result = JOptionPane.showInputDialog(this, "참가할 방을 선택해 주세요.", "방 참가",
-                JOptionPane.PLAIN_MESSAGE, null, choices.toArray(), choices.firstElement());
-        if (result instanceof JavaChatClientView.RoomChoice) {
-            JavaChatClientView.RoomChoice room = (JavaChatClientView.RoomChoice) result;
-            client.sendCommand("/ROOM_ENTER " + room.id);
-        }
     }
 
     private void sendAction(String command) {
@@ -499,18 +578,7 @@ public class GamePanel extends JPanel {
                     }
                     client.sendCommand("/ROOM_LEAVE");
                 } else if (!playing) {
-                    if (index == 0) {
-                        String name = JOptionPane.showInputDialog(GamePanel.this, "방 이름을 입력해 주세요.", "방 만들기", JOptionPane.PLAIN_MESSAGE);
-                        if (name == null) return;
-                        name = name.trim();
-                        if (name.isEmpty() || name.length() > 20 || name.matches(".*\\s.*")) {
-                            setStatus("방 이름은 공백 없이 1~20자로 입력해 주세요."); return;
-                        }
-                        client.sendCommand("/ROOM_CREATE " + name);
-                    } else if (index == 1) {
-                        client.roomListRequested = true;
-                        client.sendCommand("/ROOM_LIST"); refreshActions();
-                    } else if (index == 2) {
+                    if (index == 2) {
                         String value = "1";
                         if (client.ownReady()) value = "0";
                         sendAction("/READY " + value);

@@ -2,6 +2,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
+import java.awt.Graphics;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.io.File;
@@ -20,6 +21,51 @@ public class GuiAssets {
     public static final BufferedImage BOARD = load("game_background.png");
     public static final BufferedImage BLACK_CARD = load("card_black.png");
     public static final BufferedImage WHITE_CARD = load("card_white.png");
+
+    public static final BufferedImage GAME_PAPER = loadSkin("game/paper_panel.png");
+    public static final BufferedImage GAME_NAMEPLATE = loadSkin("game/nameplate.png");
+    public static final BufferedImage GAME_DECK_ICON = loadSkin("game/deck_icon.png");
+    public static final BufferedImage LOBBY_BACKGROUND = load("lobby/background.png");
+    public static final BufferedImage LOBBY_ROW = loadSkin("lobby/room_row.png");
+    public static final BufferedImage LOBBY_GOLD = loadSkin("lobby/button_gold.png");
+    public static final BufferedImage LOBBY_DISABLED = loadSkin("lobby/button_disabled.png");
+    public static final BufferedImage LOBBY_REFRESH = loadSkin("lobby/refresh.png");
+    public static final BufferedImage LOBBY_INPUT = loadSkin("lobby/input.png");
+    public static final BufferedImage[] LOBBY_AVATARS = {
+        loadSkin("lobby/sejong.png"), loadSkin("lobby/young_scholar.png"),
+        loadSkin("lobby/middle_scholar.png"), loadSkin("lobby/elder_scholar.png")
+    };
+
+    // 투명한 여백은 제외하고 실제 이미지 영역을 컴포넌트에 맞춘다.
+    private static BufferedImage loadSkin(String name) {
+        BufferedImage image = load(name);
+        int left = image.getWidth(), top = image.getHeight(), right = -1, bottom = -1;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) >>> 24) < 64) continue;
+                left = Math.min(left, x); top = Math.min(top, y);
+                right = Math.max(right, x); bottom = Math.max(bottom, y);
+            }
+        }
+        if (right < left || bottom < top) return image;
+        return image.getSubimage(left, top, right - left + 1, bottom - top + 1);
+    }
+
+    // 모서리를 남기고 가운데를 늘려 같은 이미지를 여러 크기로 사용한다.
+    public static void drawSkin(Graphics g, BufferedImage image, int width, int height) {
+        int sourceEdge = Math.max(1, Math.min(image.getWidth(), image.getHeight()) / 5);
+        int edge = Math.min(8, Math.min(width, height) / 3);
+        int[] sx = {0, sourceEdge, image.getWidth() - sourceEdge, image.getWidth()};
+        int[] sy = {0, sourceEdge, image.getHeight() - sourceEdge, image.getHeight()};
+        int[] dx = {0, edge, width - edge, width};
+        int[] dy = {0, edge, height - edge, height};
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 3; col++) {
+                g.drawImage(image, dx[col], dy[row], dx[col + 1], dy[row + 1],
+                        sx[col], sy[row], sx[col + 1], sy[row + 1], null);
+            }
+        }
+    }
 
     private static BufferedImage load(String name) {
         try {
