@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.StringJoiner;
 import java.util.Vector;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -43,6 +44,7 @@ public class JavaChatServer extends JFrame {
     private static final int BUF_LEN = 128; // Windows 처럼 BUF_LEN 을 정의
 
     private Vector<GameRoom> rooms = new Vector<>();
+    private final ExecutorService lobbySender = Executors.newSingleThreadExecutor();
     private static final int ROOM_CAPACITY = 2; // 우선 2인 게임 기준
     private static final int INITIAL_CARD_COUNT = 6; // 팀원 카드 테스트와 동일한 초기 배분 수
     private static final int INITIAL_JOKER_PLACEMENT_SECONDS = 10;
@@ -476,34 +478,52 @@ public class JavaChatServer extends JFrame {
             }
         }
 
-        public void ShowRoomList() {
-            String roomList = "**현재 게임방 목록**\n";
-            String roomData;
+        private void WriteLobby(String message) {
+            Vector<UserService> users;
+            synchronized (user_vc) {
+                users = new Vector<>(user_vc);
+            }
+            for (UserService user : users) {
+                boolean inLobby;
+                synchronized (rooms) {
+                    inLobby = user.currentRoom == null && !user.loggedOut;
+                }
+                if (inLobby) user.WriteOne(message);
+            }
+        }
+
+        private String RoomListMessage(boolean withGuide) {
+            String guide = "**현재 게임방 목록**\n";
+            String data;
             synchronized (rooms) {
-                roomData = "/ROOM_LIST_BEGIN " + rooms.size() + "\n";
-                if (rooms.isEmpty()) {
-                    roomList += "생성된 방이 없습니다. /ROOM_CREATE 방이름으로 만들어 주세요.\n";
-                } else {
-                    for (int i = 0; i < rooms.size(); i++) {
-                        GameRoom room = rooms.get(i);
-                        String stateName = "대기 중";
-                        if (room.gameState.equals("PLAYING")) {
-                            stateName = "게임 진행 중";
-                        } else if (GAME_FINISHED.equals(room.gameState)) {
-                            stateName = "게임 종료";
-                        }
-                        roomData += "/ROOM_INFO " + room.roomID + " " + room.roomName
-                                + " " + room.roomMembers.size() + " " + ROOM_CAPACITY
-                                + " " + room.gameState + "\n";
-                        roomList += room.roomID + " | 방 이름: " + room.roomName
-                                + " | 인원: " + room.roomMembers.size() + "/" + ROOM_CAPACITY + "명"
-                                + " | 상태: " + stateName + "\n";
-                    }
+                data = "/ROOM_LIST_BEGIN " + rooms.size() + "\n";
+                if (rooms.isEmpty()) guide += "생성된 방이 없습니다. /ROOM_CREATE 방이름으로 만들어 주세요.\n";
+                for (GameRoom room : rooms) {
+                    data += "/ROOM_INFO " + room.roomID + " " + room.roomName + " "
+                            + room.roomMembers.size() + " " + ROOM_CAPACITY + " " + room.gameState + "\n";
+                    String state = "대기 중";
+                    if (room.gameState.equals("PLAYING")) state = "게임 진행 중";
+                    if (room.gameState.equals(GAME_FINISHED)) state = "게임 종료";
+                    guide += room.roomID + " | 방 이름: " + room.roomName + " | 인원: "
+                            + room.roomMembers.size() + "/" + ROOM_CAPACITY + "명 | 상태: " + state + "\n";
                 }
             }
-            roomData += "/ROOM_LIST_END\n";
-            WriteOne(roomList); // 기존 안내와 정형 목록을 요청한 사용자에게만 전달
-            WriteOne(roomData);
+            data += "/ROOM_LIST_END\n";
+            if (withGuide) return guide + data;
+            return data;
+        }
+
+        public void ShowRoomList() {
+            lobbySender.execute(new Runnable() {
+                public void run() { WriteOne(RoomListMessage(true)); }
+            });
+        }
+
+        // 방 상태를 바꾸는 작업과 로비 전체에 전송하는 작업을 나눈다.
+        private void UpdateLobbyRooms() {
+            lobbySender.execute(new Runnable() {
+                public void run() { WriteLobby(RoomListMessage(false)); }
+            });
         }
 
         // 방 전체 정보를 한 묶음으로 보내 참가자 목록과 준비 표시를 갱신한다.
@@ -523,6 +543,7 @@ public class JavaChatServer extends JFrame {
                 roomData += "/ROOM_STATE_END " + room.roomID + "\n";
             }
             WriteRoom(room, roomData);
+            UpdateLobbyRooms();
         }
 
         public void ChangeReady(boolean isReady) {
@@ -635,7 +656,7 @@ public class JavaChatServer extends JFrame {
                             + "장: 일반 " + player.hand.size() + "장, 배치 전 조커 "
                             + player.unplacedJokers.size() + "장.\n");
                 }
-                WriteRoom(room, "/DECK_COUNT " + room.roomID + " " + room.deck.size() + "\n");
+                WriteDeckState(room);
                 // 카드 전송 중 접속이 끊겨 방이 초기화되면 예약하지 않는다.
                 if (room.gameId != gameId) return;
                 room.jokerPlacementDeadlineNanos = System.nanoTime()
@@ -690,6 +711,8 @@ public class JavaChatServer extends JFrame {
             GamePlayer firstPlayer = room.gamePlayers.get(firstIndex);
             BeginTurn(room, firstPlayer);
             long gameId = room.gameId;
+            WriteDeckState(room);
+            if (room.gameId != gameId) return;
             WriteRoom(room, TurnMessage(room));
             if (room.gameId != gameId) return;
             WriteTurnTime(room);
@@ -699,6 +722,29 @@ public class JavaChatServer extends JFrame {
                     + (GUESS_NO_DRAW.equals(room.turnPhase)
                         ? "남은 카드가 없어 /GUESS 카드ID 자음으로 바로 추리합니다.\n"
                         : "/DRAW로 카드 한 장을 가져올 수 있습니다.\n"));
+        }
+
+        private void WriteDeckState(GameRoom room) {
+            int black = 0;
+            int white = 0;
+            int total;
+            long gameId;
+            synchronized (rooms) {
+                for (Card card : room.deck) {
+                    if (card.getColor().equals("BLACK")) black++;
+                    else if (card.getColor().equals("WHITE")) white++;
+                }
+                total = room.deck.size();
+                gameId = room.gameId;
+                if (room.turnPhase.equals(PLACING_JOKERS)) {
+                    black = -1;
+                    white = -1;
+                }
+            }
+            // 기존 총장수 응답과 색상별 장수를 한 묶음으로 보낸다.
+            WriteRoom(room, "/DECK_COUNT " + room.roomID + " " + total + "\n"
+                    + "/DECK_STATE " + room.roomID + " " + gameId + " " + total
+                    + " " + black + " " + white + "\n");
         }
 
         private String TurnMessage(GameRoom room) {
@@ -862,7 +908,7 @@ public class JavaChatServer extends JFrame {
                 WriteDrawnCardSlots(room, player);
                 WriteOne("[" + room.roomID
                         + "] /GUESS 카드ID 자음으로 추리하고 /PLACE_DRAWN 슬롯으로 턴 종료 시 넣을 위치를 선택할 수 있습니다.\n");
-                WriteRoom(room, "/DECK_COUNT " + room.roomID + " " + room.deck.size() + "\n");
+                WriteDeckState(room);
                 WriteRoom(room, TurnMessage(room));
                 AppendText("[" + room.roomID + "] " + UserName + "의 카드 한 장 가져오기 완료");
             }
@@ -1553,7 +1599,12 @@ public class JavaChatServer extends JFrame {
                                 WriteOne("알 수 없는 명령어입니다. /ROOM_LIST, /ROOM_CREATE, /ROOM_ENTER, /ROOM_LEAVE, "
                                         + "/READY, /PLACE_JOKER, /DRAW, /GUESS, /PLACE_DRAWN, /TURN_END, /REVEAL_PENALTY를 확인해 주세요.\n");
                             } else {
-                                WriteRoom(msg + "\n"); // 현재 방의 참가자에게만 전송
+                                GameRoom chatRoom;
+                                synchronized (rooms) { chatRoom = currentRoom; }
+                                if (chatRoom == null) {
+                                    String text = msg.substring(msg.indexOf(' ') + 1).trim();
+                                    WriteLobby("/LOBBY_CHAT " + UserName + " " + text + "\n");
+                                } else WriteRoom(chatRoom, msg + "\n");
                             }
                             break;
                     }

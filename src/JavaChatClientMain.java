@@ -4,7 +4,6 @@ import java.awt.Graphics;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import javax.swing.BorderFactory;
-import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -15,9 +14,10 @@ public class JavaChatClientMain extends JFrame {
     private static final long serialVersionUID = 1L;
     private JTextField txtUserName;
     private JTextField txtPortNumber;
-    private JButton btnConnect;
+    private boolean connecting;
     private JLabel lblStatus;
     private final int gameHeight = GuiAssets.screenHeight();
+    private final int loginHeight = gameHeight * 80 / 100;
 
     public static void main(String[] args) {
         EventQueue.invokeLater(new Runnable() {
@@ -32,8 +32,8 @@ public class JavaChatClientMain extends JFrame {
         setTitle("자음코드 · 서버 접속");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setResizable(false);
-        final int width = gameHeight * 2 / 3;
-        final int height = gameHeight;
+        final int width = loginHeight;
+        final int height = loginHeight;
         JPanel contentPane = new JPanel() {
             private static final long serialVersionUID = 1L;
             protected void paintComponent(Graphics g) {
@@ -47,36 +47,24 @@ public class JavaChatClientMain extends JFrame {
 
         // 사진 속 닉네임/포트 라벨 오른쪽에 실제 입력창을 겹친다.
         txtUserName = inputField();
-        txtUserName.setBounds(width * 45 / 100, height * 728 / 1000,
-                width * 31 / 100, height * 30 / 1000);
+        txtUserName.setBounds(width * 44 / 100, height * 630 / 1000,
+                width * 24 / 100, height * 36 / 1000);
         contentPane.add(txtUserName);
         txtPortNumber = inputField();
         txtPortNumber.setText("30000");
-        txtPortNumber.setBounds(width * 45 / 100, height * 778 / 1000,
-                width * 31 / 100, height * 30 / 1000);
+        txtPortNumber.setBounds(width * 44 / 100, height * 682 / 1000,
+                width * 24 / 100, height * 36 / 1000);
         contentPane.add(txtPortNumber);
 
-        btnConnect = new JButton(GuiAssets.icon(GuiAssets.CONNECT,
-                width * 44 / 100, height * 42 / 1000));
-        btnConnect.setBounds(width * 28 / 100, height * 841 / 1000,
-                width * 44 / 100, height * 42 / 1000);
-        btnConnect.setBorderPainted(false);
-        btnConnect.setContentAreaFilled(false);
-        btnConnect.setFocusPainted(false);
-        btnConnect.setToolTipText("닉네임과 포트를 입력한 뒤 접속합니다.");
-        contentPane.add(btnConnect);
-
-        lblStatus = new JLabel("닉네임을 입력해 주세요.", SwingConstants.CENTER);
+        lblStatus = new JLabel("닉네임 입력 후 Enter를 누르세요.", SwingConstants.CENTER);
         lblStatus.setForeground(GuiAssets.IVORY);
         lblStatus.setFont(GuiAssets.font(Math.max(10, height / 65), false));
-        lblStatus.setBounds(width * 21 / 100, height * 888 / 1000,
-                width * 58 / 100, height * 22 / 1000);
+        lblStatus.setBounds(width * 31 / 100, height * 721 / 1000,
+                width * 40 / 100, height * 24 / 1000);
         contentPane.add(lblStatus);
         Myaction action = new Myaction();
-        btnConnect.addActionListener(action);
         txtUserName.addActionListener(action);
         txtPortNumber.addActionListener(action);
-        getRootPane().setDefaultButton(btnConnect);
         pack();
         setLocationRelativeTo(null);
     }
@@ -86,7 +74,7 @@ public class JavaChatClientMain extends JFrame {
         field.setOpaque(false);
         field.setForeground(GuiAssets.IVORY);
         field.setCaretColor(GuiAssets.GOLD);
-        field.setFont(GuiAssets.font(Math.max(14, gameHeight / 42), false));
+        field.setFont(GuiAssets.font(Math.max(12, loginHeight / 42), false));
         field.setHorizontalAlignment(SwingConstants.CENTER);
         field.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, GuiAssets.GOLD));
         return field;
@@ -94,7 +82,7 @@ public class JavaChatClientMain extends JFrame {
 
     class Myaction implements ActionListener {
         public void actionPerformed(ActionEvent e) {
-            if (!btnConnect.isEnabled()) return;
+            if (connecting) return;
             String name = txtUserName.getText().trim();
             if (name.isEmpty() || name.length() > 12 || name.matches(".*\\s.*")
                     || name.contains("[") || name.contains("]") || name.contains("/")) {
@@ -109,7 +97,7 @@ public class JavaChatClientMain extends JFrame {
                 lblStatus.setText("포트는 1~65535 사이의 숫자입니다.");
                 return;
             }
-            btnConnect.setEnabled(false);
+            connecting = true;
             lblStatus.setText("서버에 접속하는 중입니다…");
             String address = System.getProperty("jaeum.server", "127.0.0.1");
             new JavaChatClientView(name, address, port, JavaChatClientMain.this, gameHeight);
@@ -123,13 +111,13 @@ public class JavaChatClientMain extends JFrame {
     }
 
     public void connectionFailed(String message) {
-        btnConnect.setEnabled(true);
+        connecting = false;
         lblStatus.setText(message);
     }
 
     public void returnToLogin() {
-        btnConnect.setEnabled(true);
-        lblStatus.setText("닉네임과 포트를 확인한 뒤 접속해 주세요.");
+        connecting = false;
+        lblStatus.setText("닉네임과 포트 확인 후 Enter를 누르세요.");
         setVisible(true);
     }
 }

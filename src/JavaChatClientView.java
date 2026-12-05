@@ -11,7 +11,7 @@ import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 
 
-// 화면 배치는 GamePanel에서 맡고 여기에서는 받은 정보를 보관한다.
+// 서버 응답을 보관하고 로비와 게임 화면을 전환한다.
 public class JavaChatClientView extends JFrame {
     private static final long serialVersionUID = 1L;
     final String UserName;
@@ -26,6 +26,7 @@ public class JavaChatClientView extends JFrame {
     boolean actionPending;
     boolean roomListRequested;
     final GamePanel gamePanel;
+    final LobbyPanel lobbyPanel;
     String roomId = "";
     String roomName = "";
     String roomState = "WAITING";
@@ -36,6 +37,9 @@ public class JavaChatClientView extends JFrame {
     int capacity = 2;
     int initialCardCount = 6;
     int deckCount = -1;
+    int deckBlackCount = -1;
+    int deckWhiteCount = -1;
+    long deckGameId = -1;
     boolean guessedCorrectly;
     long displayDeadline;
     String timerPlayer = "";
@@ -48,7 +52,8 @@ public class JavaChatClientView extends JFrame {
     final Vector<ScreenPlayer> players = new Vector<>();
     final Vector<ScreenCard> cards = new Vector<>();
     final Vector<Integer> validSlots = new Vector<>();
-    private final Vector<RoomChoice> roomChoices = new Vector<>();
+    final Vector<RoomChoice> roomChoices = new Vector<>();
+    private final Vector<RoomChoice> incomingRooms = new Vector<>();
 
     
     public JavaChatClientView(String username, String ip, String portText) {
@@ -65,7 +70,8 @@ public class JavaChatClientView extends JFrame {
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         setResizable(false);
         gamePanel = new GamePanel(this, height);
-        setContentPane(gamePanel);
+        lobbyPanel = new LobbyPanel(this, height);
+        setContentPane(lobbyPanel);
         pack();
         addWindowListener(new WindowAdapter() {
             public void windowClosing(WindowEvent e) { requestClose(); }
@@ -91,8 +97,8 @@ public class JavaChatClientView extends JFrame {
                             setLocationRelativeTo(null);
                             setVisible(true);
                         }
-                        gamePanel.setStatus("방을 만들거나 참가한 뒤 준비해 주세요.");
-                        gamePanel.refresh();
+                        refreshScreen();
+                        requestRoomList();
                     }
                 });
                 new ListenNetwork().start();
@@ -121,7 +127,7 @@ public class JavaChatClientView extends JFrame {
                             if (closing) return;
                             String[] lines = message.split("\\R");
                             for (int i = 0; i < lines.length; i++) receiveLine(lines[i].trim());
-                            gamePanel.refresh();
+                            refreshScreen();
                         }
                     });
                 } catch (IOException e) {
@@ -147,9 +153,36 @@ public class JavaChatClientView extends JFrame {
         SendMessage("[" + UserName + "] " + command + "\n");
     }
 
+    public void requestRoomList() {
+        if (!connected || !roomId.isEmpty()) return;
+        roomListRequested = true;
+        sendCommand("/ROOM_LIST");
+    }
+
+    private void refreshScreen() {
+        if (roomId.isEmpty()) {
+            if (getContentPane() != lobbyPanel) {
+                setContentPane(lobbyPanel);
+                revalidate();
+                repaint();
+            }
+            lobbyPanel.refreshControls();
+        } else {
+            if (getContentPane() != gamePanel) {
+                setContentPane(gamePanel);
+                revalidate();
+                repaint();
+            }
+            gamePanel.refresh();
+        }
+    }
+
     public void AppendText(final String message) {
         EventQueue.invokeLater(new Runnable() {
-            public void run() { gamePanel.appendLog(message); }
+            public void run() {
+                if (roomId.isEmpty()) lobbyPanel.appendLog(message);
+                else gamePanel.appendLog(message);
+            }
         });
     }
 
@@ -163,6 +196,7 @@ public class JavaChatClientView extends JFrame {
                 gamePanel.setStatus("서버 연결이 종료되었습니다. 창을 닫고 다시 접속해 주세요.");
                 gamePanel.appendLog("서버 연결이 종료되었습니다.");
                 gamePanel.refresh();
+                lobbyPanel.connectionLost();
             }
         });
     }
@@ -197,7 +231,10 @@ public class JavaChatClientView extends JFrame {
     private void receiveLine(String line) {
         if (line.isEmpty()) return;
         if (!line.startsWith("/")) {
-            gamePanel.appendLog(line);
+            if (roomId.isEmpty()) {
+                if (line.startsWith("[서버]") || line.contains("환영합니다")) lobbyPanel.appendLog(line);
+                else if (!roomListRequested && line.startsWith("[로비]")) lobbyPanel.setStatus(line);
+            } else gamePanel.appendLog(line);
             return;
         }
         String[] p = line.split("\\s+");
@@ -206,7 +243,7 @@ public class JavaChatClientView extends JFrame {
             case "/ROOM_CREATED":
             case "/ROOM_ENTERED":
                 if (p.length < 3) return;
-                if (!roomId.equals(p[1])) resetGame();
+                if (!roomId.equals(p[1])) { resetGame(); gamePanel.clearChat(); }
                 roomId = p[1]; roomName = p[2]; roomState = "WAITING";
                 actionPending = false;
                 gamePanel.setStatus("입장했습니다. 두 명 모두 준비하면 자동으로 시작합니다.");
@@ -228,18 +265,23 @@ public class JavaChatClientView extends JFrame {
             case "/ROOM_LEFT":
                 if (p.length < 2 || !sameRoom(p[1])) return;
                 resetGame(); members.clear(); roomId = ""; roomName = ""; roomState = "WAITING";
-                gamePanel.setStatus("서버 접속은 유지됩니다. 방을 만들거나 참가해 주세요.");
+                lobbyPanel.setStatus("");
+                requestRoomList();
                 break;
-            case "/ROOM_LIST_BEGIN": roomChoices.clear(); break;
+            case "/ROOM_LIST_BEGIN": incomingRooms.clear(); break;
             case "/ROOM_INFO":
-                if (p.length >= 6) roomChoices.add(new RoomChoice(p[1], p[2],
+                if (p.length >= 6) incomingRooms.add(new RoomChoice(p[1], p[2],
                         Integer.parseInt(p[3]), Integer.parseInt(p[4]), p[5]));
                 break;
             case "/ROOM_LIST_END":
-                if (roomListRequested) {
-                    roomListRequested = false;
-                    gamePanel.chooseRoom(new Vector<RoomChoice>(roomChoices));
-                }
+                roomChoices.clear();
+                roomChoices.addAll(incomingRooms);
+                roomListRequested = false;
+                lobbyPanel.setRooms(new Vector<RoomChoice>(roomChoices));
+                break;
+            case "/LOBBY_CHAT":
+                String[] chat = line.split(" ", 3);
+                if (chat.length == 3 && roomId.isEmpty()) lobbyPanel.appendLog("[" + chat[1] + "] " + chat[2]);
                 break;
             case "/GAME_START":
                 if (p.length < 5 || !sameRoom(p[1])) return;
@@ -269,7 +311,21 @@ public class JavaChatClientView extends JFrame {
                 if (card.id.equals(selectedTarget) && card.open) selectedTarget = "";
                 break;
             case "/DECK_COUNT":
-                if (p.length >= 3 && sameRoom(p[1])) deckCount = Integer.parseInt(p[2]);
+                if (p.length >= 3 && sameRoom(p[1]) && !ownPlayerId.isEmpty()) deckCount = Integer.parseInt(p[2]);
+                break;
+            case "/DECK_STATE":
+                if (p.length < 6 || !sameRoom(p[1]) || ownPlayerId.isEmpty()) return;
+                long gameId = Long.parseLong(p[2]);
+                int total = Integer.parseInt(p[3]);
+                int black = Integer.parseInt(p[4]);
+                int white = Integer.parseInt(p[5]);
+                boolean hidden = black == -1 && white == -1;
+                if (gameId < deckGameId || total < 0 || total > 30) return;
+                if (!hidden && (black < 0 || white < 0 || black + white != total)) return;
+                deckGameId = gameId;
+                deckCount = total;
+                deckBlackCount = black;
+                deckWhiteCount = white;
                 break;
             case "/JOKER_PLACEMENT":
                 if (p.length < 3 || !sameRoom(p[1])) return;
@@ -338,7 +394,8 @@ public class JavaChatClientView extends JFrame {
                 actionPending = false;
                 if (p.length >= 3) {
                     String error = errorText(p[2]);
-                    gamePanel.setStatus(error); gamePanel.appendLog(error);
+                    if (roomId.isEmpty()) lobbyPanel.setStatus(error);
+                    else { gamePanel.setStatus(error); gamePanel.appendLog(error); }
                 }
                 break;
             default: gamePanel.appendLog(line); break;
@@ -350,6 +407,8 @@ public class JavaChatClientView extends JFrame {
 
     private String errorText(String code) {
         switch (code) {
+        case "ALREADY_IN_ROOM": return "이미 방에 입장해 있습니다.";
+        case "BAD_FORMAT": return "입력한 내용을 확인해 주세요.";
         case "ROOM_FULL": return "방의 정원이 찼습니다. 다른 방을 선택해 주세요.";
         case "ROOM_NOT_FOUND": return "해당 방이 없습니다. 방 목록을 다시 확인해 주세요.";
         case "GAME_IN_PROGRESS": return "게임 진행 중에는 사용할 수 없는 요청입니다.";
@@ -369,7 +428,8 @@ public class JavaChatClientView extends JFrame {
     void resetGame() {
         players.clear(); cards.clear(); validSlots.clear();
         ownPlayerId = ""; turnPlayerId = ""; turnPhase = "NONE"; winnerId = "";
-        deckCount = -1; displayDeadline = 0; timerPlayer = "";
+        deckCount = -1; deckBlackCount = -1; deckWhiteCount = -1; deckGameId = -1;
+        displayDeadline = 0; timerPlayer = "";
         selectedTarget = ""; selectedPlacement = ""; selectedConsonant = ""; selectedSlot = -1;
         guessedCorrectly = false; actionPending = false;
     }
