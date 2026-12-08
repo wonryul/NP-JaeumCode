@@ -33,7 +33,7 @@ public class GamePanel extends JPanel {
     private static final int CARD_AREA_WIDTH = 624;
     private static final int CARD_AREA_HEIGHT = 172;
     private final JButton[] actions = new JButton[4];
-    private final JButton[] consonantButtons = new JButton[15];
+    private final JButton[] consonantButtons = new JButton[CardRules.CONSONANT_ORDER.length() + 1];
     private final JLabel roomLabel;
     private final JLabel countLabel;
     private final JLabel deckLabel;
@@ -47,7 +47,6 @@ public class GamePanel extends JPanel {
     private final JPanel board;
     private final Timer timer;
     private final Myaction listener = new Myaction();
-    private final String[] consonants = {"ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ", "JOKER"};
 
     public GamePanel(JavaChatClientView client, int height) {
         this.client = client;
@@ -129,20 +128,23 @@ public class GamePanel extends JPanel {
         put(statusLabel, 650, 618, 650, 48);
         selectionLabel = label("상대 카드 선택 → 자음 선택", 650, 835, 650, 28, 17, GuiAssets.INK);
         selectionLabel.setHorizontalAlignment(SwingConstants.LEFT);
-        for (int i = 0; i < consonants.length; i++) {
+        for (int i = 0; i < consonantButtons.length; i++) {
             JButton key;
-            if (i == 14) {
+            String value;
+            if (i == CardRules.CONSONANT_ORDER.length()) {
+                value = "JOKER";
                 key = new JokerButton();
                 put(key, 1210, 676, 92, 140);
             } else {
-                key = new ImageButton(consonants[i], GuiAssets.LOBBY_INPUT, GuiAssets.LOBBY_INPUT);
+                value = String.valueOf(CardRules.CONSONANT_ORDER.charAt(i));
+                key = new ImageButton(value, GuiAssets.LOBBY_INPUT, GuiAssets.LOBBY_INPUT);
                 put(key, 650 + (i % 7) * 78, 676 + (i / 7) * 76, 68, 64);
             }
-            key.setActionCommand("LETTER " + consonants[i]);
+            key.setActionCommand("LETTER " + value);
             key.setFont(GuiAssets.font(px(31), true));
             key.setForeground(GuiAssets.INK);
             key.setBorderPainted(true);
-            key.setToolTipText(i == 14 ? "조커 추리" : consonants[i] + " 추리");
+            key.setToolTipText(value.equals("JOKER") ? "조커 추리" : value + " 추리");
             key.addActionListener(listener);
             consonantButtons[i] = key;
         }
@@ -525,11 +527,11 @@ public class GamePanel extends JPanel {
         }
         actions[3].setEnabled(online && !lobby);
         for (JButton action : actions) if (action.isEnabled()) action.setForeground(GuiAssets.GOLD);
-        for (int i = 0; i < consonantButtons.length; i++) {
-            consonantButtons[i].setEnabled(canGuess() && !client.actionPending);
-            consonantButtons[i].setBorder(BorderFactory.createLineBorder(new Color(120, 85, 44), 1));
-            if (consonants[i].equals(client.selectedConsonant)) {
-                consonantButtons[i].setBorder(BorderFactory.createLineBorder(new Color(185, 102, 10), px(3)));
+        for (JButton key : consonantButtons) {
+            key.setEnabled(canGuess() && !client.actionPending);
+            key.setBorder(BorderFactory.createLineBorder(new Color(120, 85, 44), 1));
+            if (key.getActionCommand().equals("LETTER " + client.selectedConsonant)) {
+                key.setBorder(BorderFactory.createLineBorder(new Color(185, 102, 10), px(3)));
             }
         }
         selectionLabel.setText("상대 카드 → 자음 선택");
