@@ -280,64 +280,37 @@ final class GameService {
             return;
         }
         synchronized (room) {
-            String errorCode = "";
-            String errorMessage = "";
+            String errorCode;
             JavaChatServer.GamePlayer player;
             synchronized (roomsLock) {
                 if (!requester.isActiveIn(room)) return;
                 player = room.findPlayer(requester);
-                if (GAME_FINISHED.equals(room.gameState)) {
-                    errorCode = "GAME_FINISHED";
-                    errorMessage = "이미 종료된 판입니다.";
-                } else if (!room.gameState.equals("PLAYING")) {
-                    errorCode = "GAME_NOT_STARTED";
-                    errorMessage = "두 명 모두 준비한 뒤 요청해 주세요.";
-                } else if (player == null) {
-                    errorCode = "NOT_A_PLAYER";
-                    errorMessage = "이번 판의 참가자가 아닙니다.";
-                } else if (player.eliminated) {
-                    errorCode = "PLAYER_ELIMINATED";
-                    errorMessage = "이번 판에서 탈락했습니다.";
-                } else if (PLACING_JOKERS.equals(room.turnPhase)) {
-                    errorCode = "PLACING_JOKERS";
-                    errorMessage = "초기 조커 배치가 끝난 뒤 카드를 가져올 수 있습니다.";
-                } else if (!room.turnPlayerId.equals(player.playerId)) {
-                    errorCode = "NOT_YOUR_TURN";
-                    errorMessage = "본인의 차례에만 요청할 수 있습니다.";
-                } else if (TURN_FINISHED.equals(room.turnPhase)) {
-                    errorCode = TURN_FINISHED;
-                    errorMessage = "이미 종료한 차례입니다.";
-                } else if (IsTurnExpired(room, System.nanoTime())) {
-                    errorCode = "TURN_EXPIRED";
-                    errorMessage = "차례의 제한 시간이 끝났습니다.";
-                } else if (GUESS_NO_DRAW.equals(room.turnPhase)) {
-                    errorCode = "DECK_EMPTY";
-                    errorMessage = "남은 카드가 없어 바로 추리할 수 있습니다.";
-                } else if (CHOOSE_PENALTY.equals(room.turnPhase)) {
-                    errorCode = "PENALTY_REQUIRED";
-                    errorMessage = "/REVEAL_PENALTY 카드ID로 공개할 자기 카드를 선택해 주세요.";
-                } else if (!room.turnPhase.equals("WAIT_DRAW")) {
-                    errorCode = "ALREADY_DRAWN";
-                    errorMessage = "이번 차례에 이미 카드를 가져왔습니다.";
-                } else if (!room.deck().isValidSlot(deckSlot)) {
-                    errorCode = "INVALID_SLOT";
-                    errorMessage = "더미 슬롯 번호가 범위를 벗어났습니다.";
-                } else {
-                    Card card = room.deck().draw(deckSlot);
-                    if (card == null) {
-                        errorCode = "EMPTY_SLOT";
-                        errorMessage = "이미 카드를 뽑은 더미 슬롯입니다.";
+                errorCode = GetTurnActionError(room, player);
+                if (errorCode == null) {
+                    if (GUESS_NO_DRAW.equals(room.turnPhase)) {
+                        errorCode = "DECK_EMPTY";
+                    } else if (CHOOSE_PENALTY.equals(room.turnPhase)) {
+                        errorCode = "PENALTY_REQUIRED";
+                    } else if (!room.turnPhase.equals("WAIT_DRAW")) {
+                        errorCode = "ALREADY_DRAWN";
+                    } else if (!room.deck().isValidSlot(deckSlot)) {
+                        errorCode = "INVALID_SLOT";
                     } else {
-                        player.drawnCard = card;
-                        player.selectedDrawnSlot = -1;
-                        room.guessedCorrectlyThisTurn = false;
-                        room.turnPhase = "DRAW_DONE";
+                        Card card = room.deck().draw(deckSlot);
+                        if (card == null) {
+                            errorCode = "EMPTY_SLOT";
+                        } else {
+                            player.drawnCard = card;
+                            player.selectedDrawnSlot = -1;
+                            room.guessedCorrectlyThisTurn = false;
+                            room.turnPhase = "DRAW_DONE";
+                        }
                     }
                 }
             }
-            if (!errorCode.isEmpty()) {
+            if (errorCode != null) {
                 requester.WriteOne("/ERROR DRAW " + errorCode + "\n");
-                requester.WriteOne("[" + room.id() + "] " + errorMessage + "\n");
+                requester.WriteOne("[" + room.id() + "] " + DrawErrorMessage(errorCode) + "\n");
                 return;
             }
             long gameId = room.gameId;
@@ -352,6 +325,25 @@ final class GameService {
         }
     }
 
+    private String DrawErrorMessage(String errorCode) {
+        switch (errorCode) {
+        case "GAME_FINISHED": return "이미 종료된 판입니다.";
+        case "GAME_NOT_STARTED": return "두 명 모두 준비한 뒤 요청해 주세요.";
+        case "NOT_A_PLAYER": return "이번 판의 참가자가 아닙니다.";
+        case "PLAYER_ELIMINATED": return "이번 판에서 탈락했습니다.";
+        case PLACING_JOKERS: return "초기 조커 배치가 끝난 뒤 카드를 가져올 수 있습니다.";
+        case "NOT_YOUR_TURN": return "본인의 차례에만 요청할 수 있습니다.";
+        case TURN_FINISHED: return "이미 종료한 차례입니다.";
+        case "TURN_EXPIRED": return "차례의 제한 시간이 끝났습니다.";
+        case "DECK_EMPTY": return "남은 카드가 없어 바로 추리할 수 있습니다.";
+        case "PENALTY_REQUIRED": return "/REVEAL_PENALTY 카드ID로 공개할 자기 카드를 선택해 주세요.";
+        case "ALREADY_DRAWN": return "이번 차례에 이미 카드를 가져왔습니다.";
+        case "INVALID_SLOT": return "더미 슬롯 번호가 범위를 벗어났습니다.";
+        case "EMPTY_SLOT": return "이미 카드를 뽑은 더미 슬롯입니다.";
+        default: throw new IllegalArgumentException(errorCode);
+        }
+    }
+
     private void WriteDrawnCardSlots(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer player) {
         if (player.drawnCard == null) return;
 
@@ -360,7 +352,7 @@ final class GameService {
         player.user.WriteOne("/DRAWN_SLOTS " + room.id() + " " + player.drawnCard.getCardId() + " " + slots + "\n");
     }
 
-    // 방 잠금 상태에서 추리, 위치 선택, 턴 종료에 공통으로 적용한다.
+    // 방 잠금 상태에서 현재 턴의 행동 요청에 공통으로 적용한다.
     private String GetTurnActionError(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer player) {
         if (GAME_FINISHED.equals(room.gameState)) return "GAME_FINISHED";
         if (!"PLAYING".equals(room.gameState)) return "GAME_NOT_STARTED";
