@@ -1,9 +1,7 @@
-import java.util.ArrayList;
 import java.util.List;
 
 // 초기 배분 뒤의 더미. 서버는 기존 방 잠금 안에서 조회하고 뽑는다.
 final class GameDeck {
-    private final List<Card> remainingCards;
     private final Card[] slots;
 
     GameDeck() {
@@ -11,16 +9,19 @@ final class GameDeck {
     }
 
     GameDeck(List<Card> cards) {
-        remainingCards = new ArrayList<>(cards);
-        slots = remainingCards.toArray(new Card[0]);
+        slots = cards.toArray(new Card[0]);
     }
 
     int remainingCount() {
-        return remainingCards.size();
+        int count = 0;
+        for (Card card : slots) {
+            if (card != null) count++;
+        }
+        return count;
     }
 
     boolean isEmpty() {
-        return remainingCards.isEmpty();
+        return remainingCount() == 0;
     }
 
     int slotCount() {
@@ -43,7 +44,6 @@ final class GameDeck {
     Card draw(int slot) {
         Card card = cardAt(slot);
         if (card == null) return null;
-        remainingCards.remove(card);
         slots[slot - 1] = null;
         return card;
     }
