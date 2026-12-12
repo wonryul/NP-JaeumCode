@@ -236,6 +236,8 @@ public class JavaChatServer extends JFrame {
         Card drawnCard = null; // 새로 가져온 카드는 아직 기존 패에 넣지 않는다.
         int selectedDrawnSlot = -1; // 턴 종료 때 사용할 0부터 시작하는 삽입 위치
         boolean eliminated;
+        int hintCount;
+        boolean hintUsedThisTurn;
 
         public GamePlayer(String playerId, UserService user) {
             this.playerId = playerId;
@@ -392,6 +394,8 @@ public class JavaChatServer extends JFrame {
                 player.unplacedJokers.clear();
                 player.drawnCard = null;
                 player.selectedDrawnSlot = -1;
+                player.hintCount = 0;
+                player.hintUsedThisTurn = false;
             }
             gamePlayers.clear();
             winnerPlayerId = "";
@@ -835,6 +839,14 @@ public class JavaChatServer extends JFrame {
                             }
                             break;
 
+                        case "/HINT":
+                            if (args.length != 3) {
+                                WriteOne("/ERROR HINT BAD_FORMAT\n");
+                                break;
+                            }
+                            gameService.RequestHint(this, args[2]);
+                            break;
+
                         case "/GUESS":
                             if (args.length != 4) {
                                 WriteOne("/ERROR GUESS BAD_FORMAT\n");
@@ -879,7 +891,7 @@ public class JavaChatServer extends JFrame {
                         default: // 일반 메시지 처리
                             if (args[1].startsWith("/")) {
                                 WriteOne("알 수 없는 명령어입니다. /ROOM_LIST, /ROOM_CREATE, /ROOM_ENTER, /ROOM_LEAVE, "
-                                        + "/READY, /PLACE_JOKER, /DRAW 더미슬롯번호, /GUESS, /PLACE_DRAWN, /TURN_END, /REVEAL_PENALTY를 확인해 주세요.\n");
+                                        + "/READY, /PLACE_JOKER, /DRAW 더미슬롯번호, /HINT 카드ID, /GUESS, /PLACE_DRAWN, /TURN_END, /REVEAL_PENALTY를 확인해 주세요.\n");
                             } else {
                                 GameRoom chatRoom;
                                 synchronized (rooms) { chatRoom = currentRoom; }

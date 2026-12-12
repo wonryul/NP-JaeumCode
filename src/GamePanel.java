@@ -7,6 +7,7 @@ import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.image.BufferedImage;
+import java.util.List;
 import java.util.Vector;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -32,8 +33,12 @@ public class GamePanel extends JPanel {
     private static final int CARDS_PER_ROW = 8;
     private static final int CARD_AREA_WIDTH = 624;
     private static final int CARD_AREA_HEIGHT = 172;
-    private final JButton[] actions = new JButton[4];
-    private final JButton[] consonantButtons = new JButton[15];
+    private final JButton drawButton;
+    private final JButton guessOrRevealButton;
+    private final JButton hintButton;
+    private final JButton readyOrEndTurnButton;
+    private final JButton leaveButton;
+    private final JButton[] consonantButtons = new JButton[CardRules.CONSONANT_ORDER.length() + 1];
     private final JLabel roomLabel;
     private final JLabel countLabel;
     private final JLabel deckLabel;
@@ -47,7 +52,6 @@ public class GamePanel extends JPanel {
     private final JPanel board;
     private final Timer timer;
     private final Myaction listener = new Myaction();
-    private final String[] consonants = {"ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ", "JOKER"};
 
     public GamePanel(JavaChatClientView client, int height) {
         this.client = client;
@@ -129,20 +133,23 @@ public class GamePanel extends JPanel {
         put(statusLabel, 650, 618, 650, 48);
         selectionLabel = label("상대 카드 선택 → 자음 선택", 650, 835, 650, 28, 17, GuiAssets.INK);
         selectionLabel.setHorizontalAlignment(SwingConstants.LEFT);
-        for (int i = 0; i < consonants.length; i++) {
+        for (int i = 0; i < consonantButtons.length; i++) {
             JButton key;
-            if (i == 14) {
+            String value;
+            if (i == CardRules.CONSONANT_ORDER.length()) {
+                value = "JOKER";
                 key = new JokerButton();
                 put(key, 1210, 676, 92, 140);
             } else {
-                key = new ImageButton(consonants[i], GuiAssets.LOBBY_INPUT, GuiAssets.LOBBY_INPUT);
+                value = String.valueOf(CardRules.CONSONANT_ORDER.charAt(i));
+                key = new ImageButton(value, GuiAssets.LOBBY_INPUT, GuiAssets.LOBBY_INPUT);
                 put(key, 650 + (i % 7) * 78, 676 + (i / 7) * 76, 68, 64);
             }
-            key.setActionCommand("LETTER " + consonants[i]);
+            key.setActionCommand("LETTER " + value);
             key.setFont(GuiAssets.font(px(31), true));
             key.setForeground(GuiAssets.INK);
             key.setBorderPainted(true);
-            key.setToolTipText(i == 14 ? "조커 추리" : consonants[i] + " 추리");
+            key.setToolTipText(value.equals("JOKER") ? "조커 추리" : value + " 추리");
             key.addActionListener(listener);
             consonantButtons[i] = key;
         }
@@ -188,13 +195,11 @@ public class GamePanel extends JPanel {
         put(chatInput, 1386, 522, 300, 33);
         clearButton("→", "CHAT", 1690, 520, 42, 37).setForeground(GuiAssets.INK);
 
-        actions[0] = imageButton("카드 뽑기", "ACTION 0", 225, 831, 180, 33, 17);
-        actions[1] = imageButton("추리 실행", "ACTION 1", 1360, 592, 398, 64, 26);
-        JButton hint = imageButton("힌트", "HINT", 1360, 668, 398, 64, 26);
-        hint.setEnabled(false);
-        hint.setToolTipText("힌트 기능 준비 중");
-        actions[2] = imageButton("준비하기", "ACTION 2", 1360, 744, 398, 64, 26);
-        actions[3] = imageButton("방 나가기", "ACTION 3", 1360, 836, 398, 34, 17);
+        drawButton = imageButton("카드 뽑기", "DRAW", 225, 831, 180, 33, 17);
+        guessOrRevealButton = imageButton("추리 실행", "GUESS_OR_REVEAL", 1360, 592, 398, 64, 26);
+        hintButton = imageButton("힌트", "HINT", 1360, 668, 398, 64, 26);
+        readyOrEndTurnButton = imageButton("준비하기", "READY_OR_END_TURN", 1360, 744, 398, 64, 26);
+        leaveButton = imageButton("방 나가기", "LEAVE_ROOM", 1360, 836, 398, 34, 17);
         timer = new Timer(200, new ActionListener() {
             public void actionPerformed(ActionEvent e) { updateTime(); }
         });
@@ -495,41 +500,62 @@ public class GamePanel extends JPanel {
                 && (client.turnPhase.equals("DRAW_DONE") || client.turnPhase.equals("GUESS_NO_DRAW"));
     }
 
+    private boolean canTarget(JavaChatClientView.ScreenCard card) {
+        return canGuess() && !client.actionPending
+                && card != null
+                && !card.owner.equals(client.ownPlayerId)
+                && card.place.equals("HAND")
+                && !card.open;
+    }
+
+    private boolean isInGame() {
+        return !client.ownPlayerId.isEmpty() && !client.roomState.equals("WAITING");
+    }
+
     private void refreshActions() {
         boolean online = client.connected;
         boolean lobby = client.roomId.isEmpty();
-        boolean playing = !client.ownPlayerId.isEmpty() && !client.roomState.equals("WAITING");
+        boolean playing = isInGame();
         boolean canDraw = online && client.roomState.equals("PLAYING") && client.isMyTurn()
                 && client.turnPhase.equals("WAIT_DRAW") && !client.actionPending;
         deckPilePanel.refreshSlots(canDraw);
-        for (JButton action : actions) { action.setEnabled(false); action.setForeground(GuiAssets.IVORY); }
-        if (!playing) {
-            actions[0].setText("카드 뽑기"); actions[1].setText("추리 실행");
-            actions[2].setText("준비하기"); actions[3].setText("방 나가기");
-            if (client.ownReady()) actions[2].setText("준비 취소");
-            actions[2].setEnabled(online && !lobby && client.roomState.equals("WAITING") && !client.actionPending);
+
+        boolean slotSelected = playing && client.deckDisplay.isAvailable(client.deckDisplay.selectedSlot);
+        drawButton.setText(slotSelected ? "카드 뽑기 (" + client.deckDisplay.selectedSlot + "번)" : "카드 뽑기");
+        drawButton.setEnabled(slotSelected && canDraw);
+
+        if (playing && client.isMyTurn() && client.turnPhase.equals("CHOOSE_PENALTY")) {
+            guessOrRevealButton.setText("선택 카드 공개");
+            guessOrRevealButton.setEnabled(online && !client.selectedTarget.isEmpty() && !client.actionPending);
         } else {
-            actions[0].setText("카드 뽑기"); actions[1].setText("추리 실행");
-            actions[2].setText("턴 종료"); actions[3].setText("방 나가기");
-            if (client.deckDisplay.isAvailable(client.deckDisplay.selectedSlot)) {
-                actions[0].setText("카드 뽑기 (" + client.deckDisplay.selectedSlot + "번)");
-                actions[0].setEnabled(canDraw);
-            }
-            actions[1].setEnabled(canGuess() && !client.selectedTarget.isEmpty()
+            guessOrRevealButton.setText("추리 실행");
+            guessOrRevealButton.setEnabled(canGuess() && !client.selectedTarget.isEmpty()
                     && !client.selectedConsonant.isEmpty() && !client.actionPending);
-            if (client.isMyTurn() && client.turnPhase.equals("CHOOSE_PENALTY")) {
-                actions[1].setText("선택 카드 공개");
-                actions[1].setEnabled(online && !client.selectedTarget.isEmpty() && !client.actionPending);
-            }
-            actions[2].setEnabled(canGuess() && client.guessedCorrectly && !client.actionPending);
         }
-        actions[3].setEnabled(online && !lobby);
-        for (JButton action : actions) if (action.isEnabled()) action.setForeground(GuiAssets.GOLD);
-        for (int i = 0; i < consonantButtons.length; i++) {
-            consonantButtons[i].setEnabled(canGuess() && !client.actionPending);
-            consonantButtons[i].setBorder(BorderFactory.createLineBorder(new Color(120, 85, 44), 1));
-            if (consonants[i].equals(client.selectedConsonant)) {
-                consonantButtons[i].setBorder(BorderFactory.createLineBorder(new Color(185, 102, 10), px(3)));
+
+        hintButton.setText("힌트 (" + client.hintCount + "개)");
+        hintButton.setToolTipText(client.hintUsedThisTurn ? "이번 차례에 이미 사용했습니다."
+                : "추리 성공 시 1개씩 최대 2개까지 적립됩니다. 상대 카드를 선택해 차례당 한 번 사용하세요.");
+        hintButton.setEnabled(client.hintCount > 0 && !client.hintUsedThisTurn
+                && canTarget(client.findCard(client.selectedTarget)));
+
+        if (playing) {
+            readyOrEndTurnButton.setText("턴 종료");
+            readyOrEndTurnButton.setEnabled(canGuess() && client.guessedCorrectly && !client.actionPending);
+        } else {
+            readyOrEndTurnButton.setText(client.ownReady() ? "준비 취소" : "준비하기");
+            readyOrEndTurnButton.setEnabled(online && !lobby && client.roomState.equals("WAITING") && !client.actionPending);
+        }
+
+        leaveButton.setEnabled(online && !lobby);
+        for (JButton button : List.of(drawButton, guessOrRevealButton, hintButton, readyOrEndTurnButton, leaveButton)) {
+            button.setForeground(button.isEnabled() ? GuiAssets.GOLD : GuiAssets.IVORY);
+        }
+        for (JButton key : consonantButtons) {
+            key.setEnabled(canGuess() && !client.actionPending);
+            key.setBorder(BorderFactory.createLineBorder(new Color(120, 85, 44), 1));
+            if (key.getActionCommand().equals("LETTER " + client.selectedConsonant)) {
+                key.setBorder(BorderFactory.createLineBorder(new Color(185, 102, 10), px(3)));
             }
         }
         selectionLabel.setText("상대 카드 → 자음 선택");
@@ -572,32 +598,29 @@ public class GamePanel extends JPanel {
                     } else if (client.isMyTurn() && client.turnPhase.equals("CHOOSE_PENALTY") && !card.open) {
                         client.selectedTarget = card.id;
                     }
-                } else if (canGuess() && card.place.equals("HAND") && !card.open) client.selectedTarget = card.id;
+                } else if (canTarget(card)) client.selectedTarget = card.id;
                 refresh();
-            } else if (command.startsWith("ACTION ")) {
-                int index = Integer.parseInt(command.substring(7));
-                boolean playing = !client.ownPlayerId.isEmpty() && !client.roomState.equals("WAITING");
-                if (index == 3) {
-                    if (client.roomState.equals("PLAYING")) {
-                        int answer = JOptionPane.showConfirmDialog(GamePanel.this,
-                                "방을 나가면 진행 중인 게임이 중단됩니다. 나갈까요?", "방 나가기", JOptionPane.YES_NO_OPTION);
-                        if (answer != JOptionPane.YES_OPTION) return;
-                    }
-                    client.sendCommand("/ROOM_LEAVE");
-                } else if (!playing) {
-                    if (index == 2) {
-                        String value = "1";
-                        if (client.ownReady()) value = "0";
-                        sendAction("/READY " + value);
-                    }
+            } else if (command.equals("DRAW")) {
+                if (isInGame() && drawButton.isEnabled()) sendAction("/DRAW " + client.deckDisplay.selectedSlot);
+            } else if (command.equals("HINT")) {
+                if (hintButton.isEnabled()) sendAction("/HINT " + client.selectedTarget);
+            } else if (command.equals("GUESS_OR_REVEAL")) {
+                if (!isInGame()) return;
+                if (client.turnPhase.equals("CHOOSE_PENALTY")) {
+                    sendAction("/REVEAL_PENALTY " + client.selectedTarget);
                 } else {
-                    if (index == 0) {
-                        if (actions[0].isEnabled()) sendAction("/DRAW " + client.deckDisplay.selectedSlot);
-                    } else if (index == 1) {
-                        if (client.turnPhase.equals("CHOOSE_PENALTY")) sendAction("/REVEAL_PENALTY " + client.selectedTarget);
-                        else sendAction("/GUESS " + client.selectedTarget + " " + client.selectedConsonant);
-                    } else if (index == 2) sendAction("/TURN_END");
+                    sendAction("/GUESS " + client.selectedTarget + " " + client.selectedConsonant);
                 }
+            } else if (command.equals("READY_OR_END_TURN")) {
+                if (isInGame()) sendAction("/TURN_END");
+                else sendAction("/READY " + (client.ownReady() ? "0" : "1"));
+            } else if (command.equals("LEAVE_ROOM")) {
+                if (client.roomState.equals("PLAYING")) {
+                    int answer = JOptionPane.showConfirmDialog(GamePanel.this,
+                            "방을 나가면 진행 중인 게임이 중단됩니다. 나갈까요?", "방 나가기", JOptionPane.YES_NO_OPTION);
+                    if (answer != JOptionPane.YES_OPTION) return;
+                }
+                client.sendCommand("/ROOM_LEAVE");
             }
         }
     }
