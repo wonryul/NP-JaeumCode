@@ -35,6 +35,7 @@ public class GamePanel extends JPanel {
     private static final int CARD_AREA_HEIGHT = 172;
     private final JButton drawButton;
     private final JButton guessOrRevealButton;
+    private final JButton hintButton;
     private final JButton readyOrEndTurnButton;
     private final JButton leaveButton;
     private final JButton[] consonantButtons = new JButton[CardRules.CONSONANT_ORDER.length() + 1];
@@ -196,9 +197,7 @@ public class GamePanel extends JPanel {
 
         drawButton = imageButton("카드 뽑기", "DRAW", 225, 831, 180, 33, 17);
         guessOrRevealButton = imageButton("추리 실행", "GUESS_OR_REVEAL", 1360, 592, 398, 64, 26);
-        JButton hint = imageButton("힌트", "HINT", 1360, 668, 398, 64, 26);
-        hint.setEnabled(false);
-        hint.setToolTipText("힌트 기능 준비 중");
+        hintButton = imageButton("힌트", "HINT", 1360, 668, 398, 64, 26);
         readyOrEndTurnButton = imageButton("준비하기", "READY_OR_END_TURN", 1360, 744, 398, 64, 26);
         leaveButton = imageButton("방 나가기", "LEAVE_ROOM", 1360, 836, 398, 34, 17);
         timer = new Timer(200, new ActionListener() {
@@ -501,6 +500,14 @@ public class GamePanel extends JPanel {
                 && (client.turnPhase.equals("DRAW_DONE") || client.turnPhase.equals("GUESS_NO_DRAW"));
     }
 
+    private boolean canTarget(JavaChatClientView.ScreenCard card) {
+        return canGuess() && !client.actionPending
+                && card != null
+                && !card.owner.equals(client.ownPlayerId)
+                && card.place.equals("HAND")
+                && !card.open;
+    }
+
     private boolean isInGame() {
         return !client.ownPlayerId.isEmpty() && !client.roomState.equals("WAITING");
     }
@@ -526,6 +533,12 @@ public class GamePanel extends JPanel {
                     && !client.selectedConsonant.isEmpty() && !client.actionPending);
         }
 
+        hintButton.setText("힌트 (" + client.hintCount + "개)");
+        hintButton.setToolTipText(client.hintUsedThisTurn ? "이번 차례에 이미 사용했습니다."
+                : "추리 성공 시 1개씩 최대 2개까지 적립됩니다. 상대 카드를 선택해 차례당 한 번 사용하세요.");
+        hintButton.setEnabled(client.hintCount > 0 && !client.hintUsedThisTurn
+                && canTarget(client.findCard(client.selectedTarget)));
+
         if (playing) {
             readyOrEndTurnButton.setText("턴 종료");
             readyOrEndTurnButton.setEnabled(canGuess() && client.guessedCorrectly && !client.actionPending);
@@ -535,7 +548,7 @@ public class GamePanel extends JPanel {
         }
 
         leaveButton.setEnabled(online && !lobby);
-        for (JButton button : List.of(drawButton, guessOrRevealButton, readyOrEndTurnButton, leaveButton)) {
+        for (JButton button : List.of(drawButton, guessOrRevealButton, hintButton, readyOrEndTurnButton, leaveButton)) {
             button.setForeground(button.isEnabled() ? GuiAssets.GOLD : GuiAssets.IVORY);
         }
         for (JButton key : consonantButtons) {
@@ -585,10 +598,12 @@ public class GamePanel extends JPanel {
                     } else if (client.isMyTurn() && client.turnPhase.equals("CHOOSE_PENALTY") && !card.open) {
                         client.selectedTarget = card.id;
                     }
-                } else if (canGuess() && card.place.equals("HAND") && !card.open) client.selectedTarget = card.id;
+                } else if (canTarget(card)) client.selectedTarget = card.id;
                 refresh();
             } else if (command.equals("DRAW")) {
                 if (isInGame() && drawButton.isEnabled()) sendAction("/DRAW " + client.deckDisplay.selectedSlot);
+            } else if (command.equals("HINT")) {
+                if (hintButton.isEnabled()) sendAction("/HINT " + client.selectedTarget);
             } else if (command.equals("GUESS_OR_REVEAL")) {
                 if (!isInGame()) return;
                 if (client.turnPhase.equals("CHOOSE_PENALTY")) {

@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 
 final class GameService {
     private static final int INITIAL_CARD_COUNT = 6; // 팀원 카드 테스트와 동일한 초기 배분 수
+    private static final int MAX_HINTS = 2;
     private static final int INITIAL_JOKER_PLACEMENT_SECONDS = 10;
     private static final long TURN_LIMIT_NANOS = TimeUnit.SECONDS.toNanos(60);
     private static final long CORRECT_GUESS_EXTENSION_NANOS = TimeUnit.SECONDS.toNanos(20);
@@ -365,6 +366,86 @@ final class GameService {
         return null;
     }
 
+    private String GetGuessActionError(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer player) {
+        String error = GetTurnActionError(room, player);
+        if (error != null) return error;
+        if (GUESS_NO_DRAW.equals(room.turnPhase) || "DRAW_DONE".equals(room.turnPhase)) return null;
+        return CHOOSE_PENALTY.equals(room.turnPhase) ? "PENALTY_REQUIRED" : "DRAW_REQUIRED";
+    }
+
+    private static final class GuessTarget {
+        final JavaChatServer.GamePlayer owner;
+        final int slot;
+        final Card card;
+
+        GuessTarget(JavaChatServer.GamePlayer owner, int slot) {
+            this.owner = owner;
+            this.slot = slot;
+            this.card = owner.hand.get(slot);
+        }
+    }
+
+    // 방 잠금 안에서 추리와 힌트의 대상을 찾고, 실패하면 요청자에게만 오류를 보낸다.
+    private GuessTarget FindGuessTarget(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer player,
+            String cardId, String action) {
+        for (JavaChatServer.GamePlayer opponent : room.gamePlayers) {
+            if (opponent == player || opponent.eliminated) continue;
+            int slot = opponent.findHandSlot(cardId);
+            if (slot < 0) continue;
+
+            GuessTarget target = new GuessTarget(opponent, slot);
+            if (!target.card.isOpened()) return target;
+            player.user.WriteOne("/ERROR " + action + " ALREADY_OPEN\n");
+            return null;
+        }
+        player.user.WriteOne("/ERROR " + action + " INVALID_TARGET\n");
+        return null;
+    }
+
+    void RequestHint(JavaChatServer.UserService requester, String cardId) {
+        JavaChatServer.GameRoom room = requester.currentRoomSnapshot();
+        if (room == null) {
+            requester.WriteOne("/ERROR HINT NOT_IN_ROOM\n");
+            return;
+        }
+        synchronized (room) {
+            synchronized (roomsLock) {
+                if (!requester.isActiveIn(room)) return;
+            }
+            JavaChatServer.GamePlayer player = room.findPlayer(requester);
+            String error = GetGuessActionError(room, player);
+            if (error != null) {
+                requester.WriteOne("/ERROR HINT " + error + "\n");
+                return;
+            }
+
+            GuessTarget target = FindGuessTarget(room, player, cardId, "HINT");
+            if (target == null) return;
+            if (player.hintUsedThisTurn) {
+                requester.WriteOne("/ERROR HINT HINT_ALREADY_USED\n");
+                return;
+            }
+            if (player.hintCount == 0) {
+                requester.WriteOne("/ERROR HINT NO_HINTS\n");
+                return;
+            }
+
+            String hint = CardRules.createHint(target.owner.hand, target.slot);
+            if (hint == null) {
+                requester.WriteOne("/ERROR HINT NO_REFERENCE\n");
+                return;
+            }
+            if (IsTurnExpired(room, System.nanoTime())) {
+                requester.WriteOne("/ERROR HINT TURN_EXPIRED\n");
+                return;
+            }
+            player.hintCount--;
+            player.hintUsedThisTurn = true;
+            requester.WriteOne(GameMessages.hintState(room.id(), player.hintCount, player.hintUsedThisTurn)
+                    + "[힌트] " + hint + "\n");
+        }
+    }
+
     void RequestGuess(JavaChatServer.UserService requester, String cardId, String guessedConsonant) {
         JavaChatServer.GameRoom room = requester.currentRoomSnapshot();
         if (room == null) {
@@ -376,11 +457,8 @@ final class GameService {
                 if (!requester.isActiveIn(room)) return;
             }
             JavaChatServer.GamePlayer player = room.findPlayer(requester);
-            String error = GetTurnActionError(room, player);
+            String error = GetGuessActionError(room, player);
             boolean noDrawTurn = GUESS_NO_DRAW.equals(room.turnPhase);
-            if (error == null && !noDrawTurn && !"DRAW_DONE".equals(room.turnPhase)) {
-                error = CHOOSE_PENALTY.equals(room.turnPhase) ? "PENALTY_REQUIRED" : "DRAW_REQUIRED";
-            }
             if (error == null && !"JOKER".equals(guessedConsonant)
                     && (guessedConsonant.length() != 1 || !CardRules.CONSONANT_ORDER.contains(guessedConsonant))) {
                 error = "INVALID_CONSONANT";
@@ -390,56 +468,50 @@ final class GameService {
                 return;
             }
 
-            for (JavaChatServer.GamePlayer opponent : room.gamePlayers) {
-                if (opponent == player || opponent.eliminated) continue;
-                int slot = opponent.findHandSlot(cardId);
-                if (slot < 0) continue;
+            GuessTarget target = FindGuessTarget(room, player, cardId, "GUESS");
+            if (target == null) return;
 
-                Card target = opponent.hand.get(slot);
-                if (target.isOpened()) {
-                    requester.WriteOne("/ERROR GUESS ALREADY_OPEN\n");
-                    return;
-                }
-
-                long now = System.nanoTime();
-                if (IsTurnExpired(room, now)) {
-                    requester.WriteOne("/ERROR GUESS TURN_EXPIRED\n");
-                    return;
-                }
-                boolean correct = target.getConsonant().equals(guessedConsonant);
-                long gameId = room.gameId;
-                if (!correct && noDrawTurn) {
-                    room.turnPhase = CHOOSE_PENALTY;
-                    room.guessedCorrectlyThisTurn = false;
-                    OnGuessResolved(room, player, target, false);
-                    if (room.gameId != gameId) return;
-                    server.WriteRoom(room, TurnMessage(room));
-                    if (room.gameId == gameId) {
-                        requester.WriteOne("/REVEAL_PENALTY 카드ID로 공개할 자기 카드를 선택해 주세요.\n");
-                    }
-                    return;
-                }
-                if (correct) {
-                    ExtendTurnDeadline(room, now);
-                    room.guessedCorrectlyThisTurn = true;
-                    RevealCard(room, opponent, target, "HAND", slot + 1);
-                } else {
-                    FinishTurnWithDrawnCard(room, player, true);
-                }
-                if (room.gameId != gameId) return;
-
-                // 오답으로 공개된 카드는 손패에 삽입한 뒤 같은 탈락 기준을 적용한다.
-                JavaChatServer.GamePlayer affectedPlayer = correct ? opponent : player;
-                boolean newlyEliminated = affectedPlayer.eliminateIfHandOpen();
-                OnGuessResolved(room, player, target, correct);
-                if (room.gameId != gameId) return;
-                if (correct) WriteTurnTime(room);
-                if (room.gameId != gameId) return;
-                if (newlyEliminated) AnnounceElimination(room, affectedPlayer, gameId);
-                if (!correct) StartNextTurn(room, player, gameId);
+            long now = System.nanoTime();
+            if (IsTurnExpired(room, now)) {
+                requester.WriteOne("/ERROR GUESS TURN_EXPIRED\n");
                 return;
             }
-            requester.WriteOne("/ERROR GUESS INVALID_TARGET\n");
+            boolean correct = target.card.getConsonant().equals(guessedConsonant);
+            long gameId = room.gameId;
+            if (!correct && noDrawTurn) {
+                room.turnPhase = CHOOSE_PENALTY;
+                room.guessedCorrectlyThisTurn = false;
+                OnGuessResolved(room, player, target.card, false);
+                if (room.gameId != gameId) return;
+                server.WriteRoom(room, TurnMessage(room));
+                if (room.gameId == gameId) {
+                    requester.WriteOne("/REVEAL_PENALTY 카드ID로 공개할 자기 카드를 선택해 주세요.\n");
+                }
+                return;
+            }
+            if (correct) {
+                ExtendTurnDeadline(room, now);
+                room.guessedCorrectlyThisTurn = true;
+                if (player.hintCount < MAX_HINTS) {
+                    player.hintCount++;
+                    requester.WriteOne(GameMessages.hintState(room.id(), player.hintCount, player.hintUsedThisTurn));
+                    if (room.gameId != gameId) return;
+                }
+                RevealCard(room, target.owner, target.card, "HAND", target.slot + 1);
+            } else {
+                FinishTurnWithDrawnCard(room, player, true);
+            }
+            if (room.gameId != gameId) return;
+
+            // 오답으로 공개된 카드는 손패에 삽입한 뒤 같은 탈락 기준을 적용한다.
+            JavaChatServer.GamePlayer affectedPlayer = correct ? target.owner : player;
+            boolean newlyEliminated = affectedPlayer.eliminateIfHandOpen();
+            OnGuessResolved(room, player, target.card, correct);
+            if (room.gameId != gameId) return;
+            if (correct) WriteTurnTime(room);
+            if (room.gameId != gameId) return;
+            if (newlyEliminated) AnnounceElimination(room, affectedPlayer, gameId);
+            if (!correct) StartNextTurn(room, player, gameId);
         }
     }
 
@@ -668,6 +740,7 @@ final class GameService {
     private void BeginTurn(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer player) {
         room.turnNumber++;
         room.turnPlayerId = player.playerId;
+        player.hintUsedThisTurn = false;
         room.turnPhase = room.deck().isEmpty() ? GUESS_NO_DRAW : "WAIT_DRAW";
         ScheduleTurnTimeout(room, System.nanoTime() + TURN_LIMIT_NANOS);
     }

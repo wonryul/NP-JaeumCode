@@ -22,6 +22,10 @@ final class GameMessages {
                 + " " + consonant + " " + (opened ? 1 : 0) + " " + place + " " + slot + "\n";
     }
 
+    static String hintState(String roomId, int hintCount, boolean hintUsedThisTurn) {
+        return "/HINT_STATE " + roomId + " " + hintCount + " " + (hintUsedThisTurn ? 1 : 0) + "\n";
+    }
+
     static String turn(String roomId, String playerId, String phase) {
         return "/TURN " + roomId + " " + playerId + " " + phase + "\n";
     }

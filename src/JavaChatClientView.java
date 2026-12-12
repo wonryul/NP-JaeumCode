@@ -29,6 +29,8 @@ public class JavaChatClientView extends JFrame {
     int initialCardCount = 6;
     final DeckDisplayState deckDisplay = new DeckDisplayState();
     boolean guessedCorrectly;
+    int hintCount;
+    boolean hintUsedThisTurn;
     long displayDeadline;
     String timerPlayer = "";
     String selectedTarget = "";
@@ -283,6 +285,7 @@ public class JavaChatClientView extends JFrame {
                 if (!turnPlayerId.equals(p[2]) || !p[3].equals("WAIT_DRAW")) deckDisplay.selectedSlot = 0;
                 if (!turnPlayerId.equals(p[2]) || p[3].equals("WAIT_DRAW") || p[3].equals("GUESS_NO_DRAW")) {
                     guessedCorrectly = false; selectedTarget = "";
+                    hintUsedThisTurn = false;
                 }
                 turnPlayerId = p[2]; turnPhase = p[3]; actionPending = false;
                 if (isMyTurn()) {
@@ -308,6 +311,14 @@ public class JavaChatClientView extends JFrame {
                     selectedSlot = Integer.parseInt(p[3]);
                     gamePanel.setStatus("삽입 예정 위치를 선택했습니다. 추리하는 동안 다시 바꿀 수 있습니다.");
                 }
+                break;
+            case "/HINT_STATE":
+                if (p.length != 4 || !sameRoom(p[1]) || ownPlayerId.isEmpty()) return;
+                hintCount = Integer.parseInt(p[2]);
+                boolean used = p[3].equals("1");
+                // 정답 적립 알림은 추리 결과를 기다리는 중에도 도착한다.
+                if (used && !hintUsedThisTurn) actionPending = false;
+                hintUsedThisTurn = used;
                 break;
             case "/GUESS_RESULT":
                 if (p.length < 5 || !sameRoom(p[1])) return;
@@ -340,7 +351,7 @@ public class JavaChatClientView extends JFrame {
             case "/ERROR":
                 actionPending = false;
                 if (p.length >= 3) {
-                    String error = errorText(p[2]);
+                    String error = p[1].equals("HINT") ? "[힌트] " + hintErrorText(p[2]) : errorText(p[2]);
                     if (roomId.isEmpty()) lobbyPanel.setStatus(error);
                     else { gamePanel.setStatus(error); gamePanel.appendLog(error); }
                 }
@@ -349,6 +360,23 @@ public class JavaChatClientView extends JFrame {
             }
         } catch (NumberFormatException e) {
             gamePanel.appendLog("응답의 숫자 형식을 확인할 수 없습니다: " + p[0]);
+        }
+    }
+
+    private String hintErrorText(String code) {
+        switch (code) {
+        case "BAD_FORMAT": return "사용법은 /HINT 카드ID입니다.";
+        case "NOT_IN_ROOM": return "방에 입장한 뒤 사용할 수 있습니다.";
+        case "GAME_NOT_STARTED": return "게임 시작 후 사용할 수 있습니다.";
+        case "GAME_FINISHED": return "이미 종료된 판입니다.";
+        case "NOT_A_PLAYER": return "이번 판의 참가자가 아닙니다.";
+        case "PLAYER_ELIMINATED": return "탈락 후에는 사용할 수 없습니다.";
+        case "PLACING_JOKERS": return "초기 조커 배치 중에는 사용할 수 없습니다.";
+        case "TURN_FINISHED": return "이미 종료된 차례입니다.";
+        case "HINT_ALREADY_USED": return "이번 차례에 이미 힌트를 사용했습니다.";
+        case "NO_HINTS": return "보유한 힌트가 없습니다. 추리에 성공하면 1개를 얻습니다.";
+        case "NO_REFERENCE": return "참고할 수 있는 카드가 없습니다.";
+        default: return errorText(code);
         }
     }
 
@@ -380,6 +408,7 @@ public class JavaChatClientView extends JFrame {
         displayDeadline = 0; timerPlayer = "";
         selectedTarget = ""; selectedPlacement = ""; selectedConsonant = ""; selectedSlot = -1;
         guessedCorrectly = false; actionPending = false;
+        hintCount = 0; hintUsedThisTurn = false;
     }
 
     boolean isMyTurn() { return !ownPlayerId.isEmpty() && ownPlayerId.equals(turnPlayerId); }
