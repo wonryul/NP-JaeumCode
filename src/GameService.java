@@ -586,6 +586,10 @@ final class GameService {
         if (room.gameId != gameId) return;
         server.WriteRoom(room, "/GAME_OVER " + room.id() + " " + winnerId + "\n");
         if (room.gameId != gameId) return;
+        // 승패를 알린 뒤 참가자는 유지하고 다음 판의 준비 상태로 돌아간다.
+        synchronized (roomsLock) {
+            room.ResetGameData();
+        }
         server.WriteRoomState(room);
     }
 
