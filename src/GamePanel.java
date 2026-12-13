@@ -1,8 +1,10 @@
 import java.awt.BasicStroke;
+import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.FlowLayout;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.Vector;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -51,6 +54,7 @@ public class GamePanel extends JPanel {
     private final DeckPilePanel deckPilePanel;
     private final JPanel board;
     private final Timer timer;
+    private JDialog hintDialog;
     private final Myaction listener = new Myaction();
 
     public GamePanel(JavaChatClientView client, int height) {
@@ -323,7 +327,62 @@ public class GamePanel extends JPanel {
 
     public void clearChat() { chatArea.setText(""); }
 
-    public void stopTimer() { timer.stop(); }
+    public void stopTimer() { timer.stop(); closeHint(); }
+
+    public void showHint(String hint) {
+        closeHint();
+        final JDialog dialog = new JDialog(client, "힌트 안내", false);
+        hintDialog = dialog;
+        dialog.setUndecorated(true);
+        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+
+        JPanel content = new JPanel(new BorderLayout(px(12), px(14)));
+        content.setBackground(GuiAssets.INK);
+        content.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(GuiAssets.GOLD, px(2)),
+                BorderFactory.createEmptyBorder(px(18), px(24), px(18), px(24))));
+        JLabel title = new JLabel("힌트 안내", SwingConstants.CENTER);
+        title.setFont(GuiAssets.font(px(22), true));
+        title.setForeground(GuiAssets.GOLD);
+        content.add(title, BorderLayout.NORTH);
+
+        JTextArea text = new JTextArea(hint);
+        text.setEditable(false);
+        text.setFocusable(false);
+        text.setOpaque(false);
+        text.setLineWrap(true);
+        text.setWrapStyleWord(true);
+        text.setFont(GuiAssets.font(px(22), true));
+        text.setForeground(GuiAssets.IVORY);
+        text.setPreferredSize(new Dimension(px(400), px(72)));
+        content.add(text, BorderLayout.CENTER);
+
+        JButton confirm = new ImageButton("확인", GuiAssets.LOBBY_GOLD, null);
+        confirm.setFont(GuiAssets.font(px(20), true));
+        confirm.setPreferredSize(new Dimension(px(130), px(42)));
+        confirm.addActionListener(new ActionListener() {
+            public void actionPerformed(ActionEvent e) {
+                if (hintDialog == dialog) closeHint();
+            }
+        });
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        buttons.setOpaque(false);
+        buttons.add(confirm);
+        content.add(buttons, BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        dialog.getRootPane().setDefaultButton(confirm);
+        dialog.pack();
+        dialog.setLocationRelativeTo(client);
+        dialog.setVisible(true);
+        confirm.requestFocusInWindow();
+    }
+
+    public void closeHint() {
+        if (hintDialog != null) {
+            hintDialog.dispose();
+            hintDialog = null;
+        }
+    }
 
     private void updateTime() {
         if (client.displayDeadline == 0) { timeLabel.setText("—"); return; }
