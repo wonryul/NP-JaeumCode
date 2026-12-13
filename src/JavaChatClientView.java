@@ -346,7 +346,7 @@ public class JavaChatClientView extends JFrame {
                 if (p.length < 3 || !sameRoom(p[1])) return;
                 winnerId = p[2]; roomState = "FINISHED"; turnPhase = "TURN_FINISHED";
                 displayDeadline = 0; actionPending = false;
-                gamePanel.setStatus("게임 종료 · " + playerName(winnerId) + "님 승리! 방 나가기로 돌아갈 수 있습니다.");
+                gamePanel.setStatus("게임 종료 · " + playerName(winnerId) + "님 승리! 준비하기를 누르면 같은 방에서 다시 시작할 수 있습니다.");
                 gamePanel.appendLog("게임 종료: " + playerName(winnerId) + "님이 승리했습니다.");
                 break;
             case "/GAME_ABORT":
