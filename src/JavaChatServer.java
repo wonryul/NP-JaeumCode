@@ -6,10 +6,9 @@ import java.awt.event.ActionListener;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.util.Vector;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
@@ -34,8 +33,8 @@ public class JavaChatServer extends JFrame {
     private JTextField txtPortNumber;
 
     private ServerSocket socket; // 서버소켓
-    private Socket client_socket; // accept() 에서 생성된 client 소켓, AcceptServer에서 지역변수로 선언해도 됩니다. 
-    private Vector<UserService> UserVec = new Vector<>(); // 연결된 사용자를 저장할 벡터, ArrayList와 같이 동적 배열을 만들어주는 컬렉션 객체
+    private static final int LOGIN_TIMEOUT_MS = 5000;
+    private final Vector<UserService> UserVec = new Vector<>(); // 로그인한 사용자 목록
     private static final int BUF_LEN = 128; // Windows 처럼 BUF_LEN 을 정의
 
     private final Vector<GameRoom> rooms = new Vector<>();
@@ -126,15 +125,10 @@ public class JavaChatServer extends JFrame {
             while (true) { // 사용자 접속을 계속해서 받기 위해 while문
                 try {
                     AppendText("Waiting clients ...");
-                    client_socket = socket.accept(); // accept가 일어나기 전까지는 무한 대기중
-                    AppendText("새로운 참가자 from " + client_socket);
-                    // User 당 하나씩 Thread 생성
-                    UserService new_user = new UserService(client_socket);
-                    if (!new_user.loggedOut) {
-                        UserVec.add(new_user); // 정상 접속한 사용자만 배열에 추가
-                        AppendText("사용자 입장. 현재 참가자 수 " + UserVec.size());
-                        new_user.start(); // 만든 객체의 스레드 실행
-                    }
+                    Socket client = socket.accept();
+                    AppendText("새로운 참가자 from " + client);
+                    // 로그인 입력을 기다리는 동안에도 다음 접속을 받는다.
+                    new UserService(client).start();
                 } catch (IOException e) {
                     AppendText("!!!! accept 에러 발생... !!!!");
                 }
@@ -155,13 +149,17 @@ public class JavaChatServer extends JFrame {
 
     // 방을 나간 뒤에도 남은 참가자에게 알림을 보낼 수 있도록 방을 매개변수로 받음
     void WriteRoom(GameRoom room, String str) {
-        Vector<UserService> members;
-        synchronized (rooms) {
-            members = room.memberSnapshot();
-        }
-        for (int i = 0; i < members.size(); i++) {
-            UserService user = members.get(i);
-            user.WriteOne(str);
+        synchronized (room) {
+            long gameId = room.gameId;
+            Vector<UserService> members;
+            synchronized (rooms) {
+                members = room.memberSnapshot();
+            }
+            for (UserService user : members) {
+                user.WriteOne(str);
+                // 전송 실패로 logout()이 방을 초기화하면 이전 판의 전송을 중단한다.
+                if (room.gameId != gameId) return;
+            }
         }
     }
 
@@ -209,21 +207,23 @@ public class JavaChatServer extends JFrame {
 
     // 방 전체 정보를 한 묶음으로 보내 참가자 목록과 준비 표시를 갱신한다.
     void WriteRoomState(GameRoom room) {
-        String roomData;
-        synchronized (rooms) {
-            roomData = "/ROOM_STATE " + room.roomID + " " + room.roomName
-                    + " " + room.roomMembers.size() + " " + ROOM_CAPACITY
-                    + " " + room.gameState + "\n";
-            for (int i = 0; i < room.roomMembers.size(); i++) {
-                UserService member = room.roomMembers.get(i);
-                int readyValue = 0;
-                if (member.ready) readyValue = 1;
-                roomData += "/ROOM_MEMBER " + room.roomID + " " + (i + 1)
-                        + " " + member.UserName + " " + readyValue + "\n";
+        synchronized (room) {
+            String roomData;
+            synchronized (rooms) {
+                roomData = "/ROOM_STATE " + room.roomID + " " + room.roomName
+                        + " " + room.roomMembers.size() + " " + ROOM_CAPACITY
+                        + " " + room.gameState + "\n";
+                for (int i = 0; i < room.roomMembers.size(); i++) {
+                    UserService member = room.roomMembers.get(i);
+                    int readyValue = 0;
+                    if (member.ready) readyValue = 1;
+                    roomData += "/ROOM_MEMBER " + room.roomID + " " + (i + 1)
+                            + " " + member.UserName + " " + readyValue + "\n";
+                }
+                roomData += "/ROOM_STATE_END " + room.roomID + "\n";
             }
-            roomData += "/ROOM_STATE_END " + room.roomID + "\n";
+            WriteRoom(room, roomData);
         }
-        WriteRoom(room, roomData);
         UpdateLobbyRooms();
     }
 
@@ -411,12 +411,10 @@ public class JavaChatServer extends JFrame {
 
     class UserService extends Thread {
     	
-        private InputStream is;
-        private OutputStream os;
         private DataInputStream dis;
         private DataOutputStream dos;
-        private Socket client_socket;
-        private Vector<UserService> user_vc;
+        private final Socket client_socket;
+        private final Vector<UserService> user_vc;
         private String UserName = "";
         
         
@@ -424,30 +422,54 @@ public class JavaChatServer extends JFrame {
         private boolean ready = false; // 현재 사용자의 준비 상태
         private volatile boolean loggedOut = false; // 송수신 양쪽에서 종료가 감지돼도 한 번만 정리
 
-         public UserService(Socket client_socket) {
-
+        public UserService(Socket client_socket) {
             this.client_socket = client_socket;
             this.user_vc = UserVec;
-            try {
-                is = client_socket.getInputStream();
-                dis = new DataInputStream(is);
-                os = client_socket.getOutputStream();
-                dos = new DataOutputStream(os);
-                String line1 = dis.readUTF();
-                String[] msg = line1.trim().split("\\s+");
-                if (msg.length != 2 || !msg[0].equals("/login")) {
-                    throw new IOException("잘못된 로그인 형식");
+        }
+
+        // 동시에 같은 닉네임으로 접속해도 한 명만 등록한다.
+        private boolean RegisterUser(String name) {
+            synchronized (UserVec) {
+                for (UserService user : UserVec) {
+                    if (user.UserName.equals(name)) return false;
                 }
-                UserName = msg[1].trim();
-                AppendText("새로운 참가자 " + UserName + " 입장.");
-                WriteOne("Welcome to Java chat server\n");
-                WriteOne(UserName + "님 환영합니다.\n");
-                String br_msg = "[서버] " + UserName + "님이 접속하셨습니다.\n";
-                WriteAll(br_msg);
-            } catch (IOException e) {
-                AppendText("userService error");
-                logout();
+                UserName = name;
+                UserVec.add(this);
+                return true;
             }
+        }
+
+        private boolean Login() {
+            try {
+                dis = new DataInputStream(client_socket.getInputStream());
+                dos = new DataOutputStream(client_socket.getOutputStream());
+                client_socket.setSoTimeout(LOGIN_TIMEOUT_MS);
+                String[] msg = dis.readUTF().trim().split("\\s+");
+                client_socket.setSoTimeout(0); // 로그인 이후에는 게임 중 입력을 계속 기다린다.
+                if (msg.length != 2 || !msg[0].equals("/login") || msg[1].length() > 12
+                        || msg[1].contains("[") || msg[1].contains("]") || msg[1].contains("/")) {
+                    WriteOne(GameMessages.LOGIN_BAD_FORMAT);
+                    return false;
+                }
+
+                // 등록 직후 다른 스레드가 보내는 로비 알림보다 로그인 응답이 먼저 나가야 한다.
+                synchronized (dos) {
+                    if (!RegisterUser(msg[1])) {
+                        dos.writeUTF(GameMessages.LOGIN_DUPLICATE_NAME);
+                        return false;
+                    }
+                    dos.writeUTF(GameMessages.LOGIN_OK);
+                    dos.writeUTF(UserName + "님 환영합니다.\n");
+                }
+                AppendText("새로운 참가자 " + UserName + " 입장. 현재 참가자 수 " + UserVec.size());
+                WriteAll("[서버] " + UserName + "님이 접속하셨습니다.\n");
+                return true;
+            } catch (SocketTimeoutException e) {
+                AppendText("로그인 입력 대기 시간이 초과되었습니다.");
+            } catch (IOException e) {
+                AppendText("로그인 중 연결이 종료되었습니다.");
+            }
+            return false;
         }
 
         
@@ -506,7 +528,7 @@ public class JavaChatServer extends JFrame {
             }
         }
 
-        //모든 다중 클라이언트에게 순차적으로 채팅 메시지 전달
+        // 접속 및 종료 알림은 다른 사용자에게만 보낸다.
         public void WriteAll(String str) {  
             Vector<UserService> users;
             synchronized (user_vc) {
@@ -514,7 +536,7 @@ public class JavaChatServer extends JFrame {
             }
             for (int i = 0; i < users.size(); i++) {
                 UserService user = users.get(i);
-                user.WriteOne(str);
+                if (user != this) user.WriteOne(str);
             }
         }
         
@@ -646,7 +668,10 @@ public class JavaChatServer extends JFrame {
         }
 
         public void run() {
-
+            if (!Login()) {
+                logout();
+                return;
+            }
             while (!loggedOut) {
                 try {
                     String msg = dis.readUTF(); 

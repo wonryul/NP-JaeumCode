@@ -78,30 +78,38 @@ final class GameService {
                 room.gameState = "PLAYING";
                 players = new Vector<>(room.gamePlayers);
             }
+            // 전송 중 접속이 끊기면 logout()이 같은 방 잠금 안에서 판을 초기화할 수 있다.
             server.WriteRoomState(room);
+            if (room.gameId != gameId) return;
             server.WriteRoom(room, "[" + room.id()
                     + "] 모든 참가자가 준비되어 카드를 배분했습니다.\n");
+            if (room.gameId != gameId) return;
             for (int i = 0; i < players.size(); i++) {
                 JavaChatServer.GamePlayer player = players.get(i);
                 player.user.WriteOne("/GAME_START " + room.id() + " " + player.playerId
                         + " " + players.size() + " " + INITIAL_CARD_COUNT + "\n");
+                if (room.gameId != gameId) return;
                 player.user.WriteOne("[" + room.id() + "] 이번 판의 참가자 ID는 "
                         + player.playerId + "입니다.\n");
+                if (room.gameId != gameId) return;
             }
             for (int i = 0; i < players.size(); i++) {
                 JavaChatServer.GamePlayer player = players.get(i);
                 server.WriteRoom(room, "/PLAYER " + room.id() + " " + player.playerId
                         + " " + player.user.userName() + "\n");
+                if (room.gameId != gameId) return;
                 WriteHand(room, player, player);
+                if (room.gameId != gameId) return;
                 for (int j = 0; j < player.unplacedJokers.size(); j++) {
                     WriteOwnCard(room, player, player.unplacedJokers.get(j), "UNPLACED", 0);
+                    if (room.gameId != gameId) return;
                 }
                 player.user.WriteOne("[" + room.id() + "] 초기 카드 " + INITIAL_CARD_COUNT
                         + "장: 일반 " + player.hand.size() + "장, 배치 전 조커 "
                         + player.unplacedJokers.size() + "장.\n");
+                if (room.gameId != gameId) return;
             }
             WriteDeckState(room);
-            // 카드 전송 중 접속이 끊겨 방이 초기화되면 예약하지 않는다.
             if (room.gameId != gameId) return;
             room.jokerPlacementDeadlineNanos = System.nanoTime()
                     + TimeUnit.SECONDS.toNanos(INITIAL_JOKER_PLACEMENT_SECONDS);
@@ -109,8 +117,10 @@ final class GameService {
                     () -> FinishInitialJokerPlacement(room, gameId),
                     INITIAL_JOKER_PLACEMENT_SECONDS, TimeUnit.SECONDS);
             server.WriteRoom(room, "/JOKER_PLACEMENT " + room.id() + " " + INITIAL_JOKER_PLACEMENT_SECONDS + "\n");
+            if (room.gameId != gameId) return;
             server.WriteRoom(room, "[" + room.id() + "] " + INITIAL_JOKER_PLACEMENT_SECONDS
                     + "초 동안 /PLACE_JOKER 카드ID 슬롯으로 조커를 배치할 수 있습니다. 슬롯은 0부터 시작합니다.\n");
+            if (room.gameId != gameId) return;
             server.AppendText("[" + room.id() + "] 방 상태: WAITING -> PLAYING (초기 배분 완료)");
         }
     }
@@ -213,8 +223,10 @@ final class GameService {
 
     private void WriteHand(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer owner,
             JavaChatServer.GamePlayer recipient) {
+        long gameId = room.gameId;
         for (int i = 0; i < owner.hand.size(); i++) {
             WriteCard(room, owner, recipient, owner.hand.get(i), "HAND", i + 1);
+            if (room.gameId != gameId) return;
         }
     }
 
@@ -268,7 +280,9 @@ final class GameService {
             }
 
             // 조커를 삽입하면 뒤쪽 카드의 위치도 바뀌므로 손패를 다시 보낸다.
+            long gameId = room.gameId;
             WriteHand(room, player, player);
+            if (room.gameId != gameId) return;
             requester.WriteOne("조커를 배치했습니다.\n");
         }
     }
@@ -318,10 +332,14 @@ final class GameService {
             WriteCardToPlayers(room, player, player.drawnCard, "DRAWN", 0);
             if (room.gameId != gameId) return;
             WriteDrawnCardSlots(room, player);
+            if (room.gameId != gameId) return;
             requester.WriteOne("[" + room.id()
                     + "] /GUESS 카드ID 자음으로 추리하고 /PLACE_DRAWN 슬롯으로 턴 종료 시 넣을 위치를 선택할 수 있습니다.\n");
+            if (room.gameId != gameId) return;
             WriteDeckState(room);
+            if (room.gameId != gameId) return;
             server.WriteRoom(room, TurnMessage(room));
+            if (room.gameId != gameId) return;
             server.AppendText("[" + room.id() + "] " + requester.userName() + "의 카드 한 장 가져오기 완료");
         }
     }
@@ -567,6 +585,7 @@ final class GameService {
         WriteTurnTime(room);
         if (room.gameId != gameId) return;
         server.WriteRoom(room, "/GAME_OVER " + room.id() + " " + winnerId + "\n");
+        if (room.gameId != gameId) return;
         server.WriteRoomState(room);
     }
 

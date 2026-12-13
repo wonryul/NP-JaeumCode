@@ -70,8 +70,16 @@ public class JavaChatClientView extends JFrame {
 
     private class ConnectionListener implements ClientConnection.Listener {
         @Override
-        public void onConnected() {
+        public void onLoginResponse(String response) {
             updateIfOpen(() -> {
+                if (GameMessages.LOGIN_DUPLICATE_NAME.equals(response)) {
+                    loginFailed("이미 사용 중인 닉네임입니다.");
+                    return;
+                }
+                if (!GameMessages.LOGIN_OK.equals(response)) {
+                    loginFailed("로그인 실패: 닉네임을 확인해 주세요.");
+                    return;
+                }
                 connected = true;
                 if (login != null) login.connected(JavaChatClientView.this);
                 else {
@@ -85,12 +93,13 @@ public class JavaChatClientView extends JFrame {
 
         @Override
         public void onConnectionFailed() {
-            updateIfOpen(() -> {
-                gamePanel.stopTimer();
-                dispose();
-                if (login != null) login.connectionFailed("접속 실패: 서버와 포트를 확인해 주세요.");
-                else JOptionPane.showMessageDialog(null, "서버에 접속하지 못했습니다.");
-            });
+            updateIfOpen(() -> loginFailed("접속 실패: 서버와 포트를 확인해 주세요."));
+        }
+
+        private void loginFailed(String message) {
+            shutdown();
+            if (login != null) login.connectionFailed(message);
+            else JOptionPane.showMessageDialog(null, message);
         }
 
         @Override

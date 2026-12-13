@@ -6,7 +6,7 @@ import java.net.Socket;
 
 final class ClientConnection {
     interface Listener {
-        void onConnected();
+        void onLoginResponse(String response);
         void onConnectionFailed();
         void onMessage(String message);
         void onDisconnected();
@@ -32,8 +32,11 @@ final class ClientConnection {
             DataOutputStream stream = new DataOutputStream(socket.getOutputStream());
             stream.writeUTF(loginMessage);
             stream.flush();
+            socket.setSoTimeout(5000);
+            String response = input.readUTF();
+            socket.setSoTimeout(0);
             output = stream;
-            listener.onConnected();
+            listener.onLoginResponse(response);
 
             while (!closing) {
                 listener.onMessage(input.readUTF());
