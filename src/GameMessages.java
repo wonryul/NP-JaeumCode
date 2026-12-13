@@ -4,6 +4,11 @@ import java.util.StringJoiner;
 final class GameMessages {
     private GameMessages() {}
 
+    // 기존 첫 환영 메시지를 로그인 성공 응답으로 사용한다.
+    static final String LOGIN_OK = "Welcome to Java chat server\n";
+    static final String LOGIN_DUPLICATE_NAME = "/ERROR LOGIN DUPLICATE_NAME\n";
+    static final String LOGIN_BAD_FORMAT = "/ERROR LOGIN BAD_FORMAT\n";
+
     static String deckState(String roomId, long gameId, int total, int black, int white,
                             List<String> slotColors) {
         StringJoiner slots = new StringJoiner(",");
