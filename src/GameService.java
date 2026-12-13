@@ -9,7 +9,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 final class GameService {
-    private static final int INITIAL_CARD_COUNT = 6; // 팀원 카드 테스트와 동일한 초기 배분 수
     private static final int MAX_HINTS = 2;
     private static final int INITIAL_JOKER_PLACEMENT_SECONDS = 10;
     private static final long TURN_LIMIT_NANOS = TimeUnit.SECONDS.toNanos(60);
@@ -50,12 +49,14 @@ final class GameService {
         if (room == null) return;
         synchronized (room) {
             Vector<JavaChatServer.GamePlayer> players;
+            int initialCardCount;
             long gameId;
             synchronized (roomsLock) {
                 if (!requester.isActiveIn(room)) return;
                 if (!room.gameState.equals("WAITING")) return;
                 List<JavaChatServer.UserService> members = room.memberSnapshot();
-                if (members.size() != JavaChatServer.ROOM_CAPACITY) return;
+                if (members.size() < JavaChatServer.MIN_PLAYERS
+                        || members.size() > JavaChatServer.ROOM_CAPACITY) return;
                 for (JavaChatServer.UserService user : members) {
                     if (!user.isReadyForGame()) return;
                 }
@@ -63,9 +64,13 @@ final class GameService {
                 for (int i = 0; i < members.size(); i++) {
                     room.gamePlayers.add(server.new GamePlayer("P" + (i + 1), members.get(i)));
                 }
+                initialCardCount = CardRules.getInitialCardCount(members.size());
+                Vector<Vector<Card>> playerHands = new Vector<>();
+                for (JavaChatServer.GamePlayer player : room.gamePlayers) {
+                    playerHands.add(player.hand);
+                }
                 Vector<Card> deck = CardRules.createDeck();
-                CardRules.dealInitialCards(deck, room.gamePlayers.get(0).hand,
-                        room.gamePlayers.get(1).hand, INITIAL_CARD_COUNT);
+                CardRules.dealInitialCards(deck, playerHands, initialCardCount);
                 room.setRemainingDeck(deck);
                 for (int i = 0; i < room.gamePlayers.size(); i++) {
                     JavaChatServer.GamePlayer player = room.gamePlayers.get(i);
@@ -87,7 +92,7 @@ final class GameService {
             for (int i = 0; i < players.size(); i++) {
                 JavaChatServer.GamePlayer player = players.get(i);
                 player.user.WriteOne("/GAME_START " + room.id() + " " + player.playerId
-                        + " " + players.size() + " " + INITIAL_CARD_COUNT + "\n");
+                        + " " + players.size() + " " + initialCardCount + "\n");
                 if (room.gameId != gameId) return;
                 player.user.WriteOne("[" + room.id() + "] 이번 판의 참가자 ID는 "
                         + player.playerId + "입니다.\n");
@@ -104,7 +109,7 @@ final class GameService {
                     WriteOwnCard(room, player, player.unplacedJokers.get(j), "UNPLACED", 0);
                     if (room.gameId != gameId) return;
                 }
-                player.user.WriteOne("[" + room.id() + "] 초기 카드 " + INITIAL_CARD_COUNT
+                player.user.WriteOne("[" + room.id() + "] 초기 카드 " + initialCardCount
                         + "장: 일반 " + player.hand.size() + "장, 배치 전 조커 "
                         + player.unplacedJokers.size() + "장.\n");
                 if (room.gameId != gameId) return;
@@ -347,7 +352,7 @@ final class GameService {
     private String DrawErrorMessage(String errorCode) {
         switch (errorCode) {
         case "GAME_FINISHED": return "이미 종료된 판입니다.";
-        case "GAME_NOT_STARTED": return "두 명 모두 준비한 뒤 요청해 주세요.";
+        case "GAME_NOT_STARTED": return "2명 이상 참가하고 전원 준비한 뒤 요청해 주세요.";
         case "NOT_A_PLAYER": return "이번 판의 참가자가 아닙니다.";
         case "PLAYER_ELIMINATED": return "이번 판에서 탈락했습니다.";
         case PLACING_JOKERS: return "초기 조커 배치가 끝난 뒤 카드를 가져올 수 있습니다.";

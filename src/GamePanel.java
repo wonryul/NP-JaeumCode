@@ -442,7 +442,7 @@ public class GamePanel extends JPanel {
             }
         }
         if (count == 0 && !name.isEmpty() && client.roomState.equals("WAITING")) {
-            JLabel waiting = new JLabel("두 명 모두 준비하면 시작합니다.", SwingConstants.CENTER);
+            JLabel waiting = new JLabel("2명 이상 모두 준비하면 시작합니다.", SwingConstants.CENTER);
             waiting.setForeground(new Color(112, 74, 36));
             waiting.setFont(GuiAssets.font(px(18), false));
             waiting.setBounds(0, px(60), px(CARD_AREA_WIDTH), px(40));
@@ -547,7 +547,12 @@ public class GamePanel extends JPanel {
             readyOrEndTurnButton.setEnabled(online && !lobby && client.roomState.equals("WAITING") && !client.actionPending);
         }
 
-        leaveButton.setEnabled(online && !lobby);
+        leaveButton.setEnabled(online && !lobby && !client.isRoomLeaveBlocked());
+        if (client.isRoomLeaveBlocked()) {
+            leaveButton.setToolTipText("3~4인으로 시작한 게임이 끝난 뒤 나갈 수 있습니다.");
+        } else {
+            leaveButton.setToolTipText("방을 나가고 로비로 돌아갑니다.");
+        }
         for (JButton button : List.of(drawButton, guessOrRevealButton, hintButton, readyOrEndTurnButton, leaveButton)) {
             button.setForeground(button.isEnabled() ? GuiAssets.GOLD : GuiAssets.IVORY);
         }
@@ -615,6 +620,7 @@ public class GamePanel extends JPanel {
                 if (isInGame()) sendAction("/TURN_END");
                 else sendAction("/READY " + (client.ownReady() ? "0" : "1"));
             } else if (command.equals("LEAVE_ROOM")) {
+                if (client.isRoomLeaveBlocked()) return;
                 if (client.roomState.equals("PLAYING")) {
                     int answer = JOptionPane.showConfirmDialog(GamePanel.this,
                             "방을 나가면 진행 중인 게임이 중단됩니다. 나갈까요?", "방 나가기", JOptionPane.YES_NO_OPTION);

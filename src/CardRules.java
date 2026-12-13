@@ -34,11 +34,18 @@ public final class CardRules {
         return deck;
     }
 
-    public static void dealInitialCards(Vector<Card> deck, Vector<Card> player1Hand,
-                                        Vector<Card> player2Hand, int count) {
+    public static int getInitialCardCount(int playerCount) {
+        if (playerCount == 2) return 6;
+        if (playerCount == 3) return 5;
+        if (playerCount == 4) return 4;
+        throw new IllegalArgumentException("참가 인원은 2~4명이어야 합니다.");
+    }
+
+    public static void dealInitialCards(Vector<Card> deck, List<Vector<Card>> playerHands, int count) {
         for (int i = 0; i < count; i++) {
-            player1Hand.add(takeCard(deck));
-            player2Hand.add(takeCard(deck));
+            for (Vector<Card> hand : playerHands) {
+                hand.add(takeCard(deck));
+            }
         }
     }
 
