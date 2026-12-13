@@ -183,7 +183,7 @@ public class JavaChatServer extends JFrame {
         String data;
         synchronized (rooms) {
             data = "/ROOM_LIST_BEGIN " + rooms.size() + "\n";
-            if (rooms.isEmpty()) guide += "생성된 방이 없습니다. /ROOM_CREATE 방이름으로 만들어 주세요.\n";
+            if (rooms.isEmpty()) guide += "생성된 방이 없습니다. 방 만들기로 새 방을 만들어 주세요.\n";
             for (GameRoom room : rooms) {
                 data += "/ROOM_INFO " + room.roomID + " " + room.roomName + " "
                         + room.roomMembers.size() + " " + ROOM_CAPACITY + " " + room.gameState + "\n";
@@ -548,7 +548,8 @@ public class JavaChatServer extends JFrame {
                 room = currentRoom;
             }
             if (room == null) {
-                WriteOne("[로비] 먼저 방에 입장해 주세요. /ROOM_LIST로 방을 확인할 수 있습니다.\n");
+                WriteOne("[로비] 먼저 방에 입장해 주세요.\n");
+                AppendText("/ROOM_LIST로 방 목록을 확인할 수 있습니다.");
                 return;
             }
             WriteRoom(room, str);
@@ -715,7 +716,8 @@ public class JavaChatServer extends JFrame {
 
                         case "/to": // 귓속말 처리, [홍길동] /to 신데렐라 안녕~ 반갑다. ^^\n
                             if (args.length < 4) {
-                                WriteOne("사용법: /to [username] [message]\n");
+                                WriteOne("받는 사람과 전달할 내용을 확인해 주세요.\n");
+                                AppendText("사용법: /to [username] [message]");
                                 break;
                             }
                             String targetUser = args[2];
@@ -746,7 +748,7 @@ public class JavaChatServer extends JFrame {
                         case "/ROOM_CREATE":    
                             if (args.length < 3) {
                                 WriteOne("/ERROR ROOM_CREATE BAD_FORMAT\n");
-                            	WriteOne("방 이름을 포함하여 입력해주세요.\n ex) /ROOM_CREATE 방이름");
+                                AppendText("사용법: /ROOM_CREATE 방이름");
                             	break;
                             }
                             
@@ -761,7 +763,7 @@ public class JavaChatServer extends JFrame {
                             }
                             if (gameRoom == null) {
                                 WriteOne("/ERROR ROOM_CREATE ALREADY_IN_ROOM\n");
-                                WriteOne("이미 방에 입장해 있습니다. /ROOM_LEAVE로 먼저 나가 주세요.\n");
+                                WriteOne("이미 방에 입장해 있습니다. 현재 방에서 먼저 나가 주세요.\n");
                                 break;
                             }
                             WriteOne("/ROOM_CREATED " + gameRoom.roomID + " " + gameRoom.roomName + "\n");
@@ -778,7 +780,7 @@ public class JavaChatServer extends JFrame {
                         case "/ROOM_ENTER":
                             if (args.length < 3) {
                                 WriteOne("/ERROR ROOM_ENTER BAD_FORMAT\n");
-                                WriteOne("방의 ID를 포함하여 입력해주세요.\n ex) /ROOM_ENTER 방ID\n");
+                                AppendText("사용법: /ROOM_ENTER 방ID");
                                 break;
                             }
 
@@ -813,7 +815,7 @@ public class JavaChatServer extends JFrame {
                             }
                             if (alreadyInRoom) {
                                 WriteOne("/ERROR ROOM_ENTER ALREADY_IN_ROOM\n");
-                                WriteOne("이미 방에 입장해 있습니다. /ROOM_LEAVE로 먼저 나가 주세요.\n");
+                                WriteOne("이미 방에 입장해 있습니다. 현재 방에서 먼저 나가 주세요.\n");
                             } else if (gameInProgress) {
                                 WriteOne("/ERROR ROOM_ENTER GAME_IN_PROGRESS\n");
                                 WriteOne("입장 실패: " + args[2] + " 방은 게임 진행 중입니다.\n");
@@ -823,7 +825,7 @@ public class JavaChatServer extends JFrame {
                                         + ROOM_CAPACITY + "명)\n");
                             } else if (enteredRoom == null) {
                                 WriteOne("/ERROR ROOM_ENTER ROOM_NOT_FOUND\n");
-                                WriteOne("입장 실패: " + args[2] + " 방이 존재하지 않습니다. /ROOM_LIST로 확인해 주세요.\n");
+                                WriteOne("입장 실패: " + args[2] + " 방이 존재하지 않습니다. 방 목록을 확인해 주세요.\n");
                             } else {
                                 WriteOne("/ROOM_ENTERED " + enteredRoom.roomID + " " + enteredRoom.roomName + "\n");
                                 String enterMessage = "[" + enteredRoom.roomID + "] " + UserName
@@ -844,7 +846,7 @@ public class JavaChatServer extends JFrame {
                             if (args.length != 3
                                     || (!args[2].equals("1") && !args[2].equals("0"))) {
                                 WriteOne("/ERROR READY BAD_FORMAT\n");
-                                WriteOne("사용법: /READY 1 (준비), /READY 0 (준비 취소)\n");
+                                AppendText("사용법: /READY 1 (준비), /READY 0 (준비 취소)");
                                 break;
                             }
                             ChangeReady(args[2].equals("1"));
@@ -928,7 +930,8 @@ public class JavaChatServer extends JFrame {
                             
                         default: // 일반 메시지 처리
                             if (args[1].startsWith("/")) {
-                                WriteOne("알 수 없는 명령어입니다. /ROOM_LIST, /ROOM_CREATE, /ROOM_ENTER, /ROOM_LEAVE, "
+                                WriteOne("/ERROR COMMAND UNKNOWN_COMMAND\n");
+                                AppendText("알 수 없는 명령어입니다. /ROOM_LIST, /ROOM_CREATE, /ROOM_ENTER, /ROOM_LEAVE, "
                                         + "/READY, /PLACE_JOKER, /DRAW 더미슬롯번호, /HINT 카드ID, /GUESS, /PLACE_DRAWN, /TURN_END, /REVEAL_PENALTY를 확인해 주세요.\n");
                             } else {
                                 GameRoom chatRoom;

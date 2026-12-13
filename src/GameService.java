@@ -124,8 +124,9 @@ final class GameService {
             server.WriteRoom(room, "/JOKER_PLACEMENT " + room.id() + " " + INITIAL_JOKER_PLACEMENT_SECONDS + "\n");
             if (room.gameId != gameId) return;
             server.WriteRoom(room, "[" + room.id() + "] " + INITIAL_JOKER_PLACEMENT_SECONDS
-                    + "초 동안 /PLACE_JOKER 카드ID 슬롯으로 조커를 배치할 수 있습니다. 슬롯은 0부터 시작합니다.\n");
+                    + "초 동안 초기 카드 배치를 진행합니다. 조커가 있으면 원하는 위치를 선택해 주세요.\n");
             if (room.gameId != gameId) return;
+            server.AppendText("[" + room.id() + "] /PLACE_JOKER 카드ID 슬롯으로 초기 조커 배치. 슬롯은 0부터 시작합니다.");
             server.AppendText("[" + room.id() + "] 방 상태: WAITING -> PLAYING (초기 배분 완료)");
         }
     }
@@ -176,11 +177,16 @@ final class GameService {
         if (room.gameId != gameId) return;
         WriteTurnTime(room);
         if (room.gameId != gameId) return;
-        server.WriteRoom(room, "[" + room.id() + "] 첫 차례는 " + firstPlayer.user.userName()
-                + "님(" + firstPlayer.playerId + ")입니다. "
-                + (GUESS_NO_DRAW.equals(room.turnPhase)
-                    ? "남은 카드가 없어 /GUESS 카드ID 자음으로 바로 추리합니다.\n"
-                    : "/DRAW 더미슬롯번호로 카드 한 장을 가져올 수 있습니다. 번호는 1부터 시작합니다.\n"));
+        String message = "[" + room.id() + "] 첫 차례는 " + firstPlayer.user.userName()
+                + "님(" + firstPlayer.playerId + ")입니다. ";
+        if (GUESS_NO_DRAW.equals(room.turnPhase)) {
+            message += "남은 카드가 없어 바로 추리할 수 있습니다.\n";
+            server.AppendText("[" + room.id() + "] /GUESS 카드ID 자음으로 추리합니다.");
+        } else {
+            message += "카드를 뽑아 주세요.\n";
+            server.AppendText("[" + room.id() + "] /DRAW 더미슬롯번호로 카드 한 장 가져오기. 번호는 1부터 시작합니다.");
+        }
+        server.WriteRoom(room, message);
     }
 
     private void WriteDeckState(JavaChatServer.GameRoom room) {
@@ -338,7 +344,7 @@ final class GameService {
             if (room.gameId != gameId) return;
             WriteDrawnCardSlots(room, player);
             if (room.gameId != gameId) return;
-            requester.WriteOne("[" + room.id()
+            server.AppendText("[" + room.id()
                     + "] /GUESS 카드ID 자음으로 추리하고 /PLACE_DRAWN 슬롯으로 턴 종료 시 넣을 위치를 선택할 수 있습니다.\n");
             if (room.gameId != gameId) return;
             WriteDeckState(room);
@@ -360,7 +366,7 @@ final class GameService {
         case TURN_FINISHED: return "이미 종료한 차례입니다.";
         case "TURN_EXPIRED": return "차례의 제한 시간이 끝났습니다.";
         case "DECK_EMPTY": return "남은 카드가 없어 바로 추리할 수 있습니다.";
-        case "PENALTY_REQUIRED": return "/REVEAL_PENALTY 카드ID로 공개할 자기 카드를 선택해 주세요.";
+        case "PENALTY_REQUIRED": return "공개할 자기 카드를 먼저 선택해 주세요.";
         case "ALREADY_DRAWN": return "이번 차례에 이미 카드를 가져왔습니다.";
         case "INVALID_SLOT": return "더미 슬롯 번호가 범위를 벗어났습니다.";
         case "EMPTY_SLOT": return "이미 카드를 뽑은 더미 슬롯입니다.";
@@ -465,7 +471,8 @@ final class GameService {
             player.hintCount--;
             player.hintUsedThisTurn = true;
             requester.WriteOne(GameMessages.hintState(room.id(), player.hintCount, player.hintUsedThisTurn)
-                    + "[힌트] " + hint + "\n");
+                    + GameMessages.hintResult(room.id(), hint));
+            server.AppendText("[" + room.id() + "] " + requester.userName() + " 힌트: " + hint);
         }
     }
 
@@ -508,7 +515,8 @@ final class GameService {
                 if (room.gameId != gameId) return;
                 server.WriteRoom(room, TurnMessage(room));
                 if (room.gameId == gameId) {
-                    requester.WriteOne("/REVEAL_PENALTY 카드ID로 공개할 자기 카드를 선택해 주세요.\n");
+                    requester.WriteOne("공개할 자기 카드 한 장을 선택해 주세요.\n");
+                    server.AppendText("[" + room.id() + "] /REVEAL_PENALTY 카드ID로 벌칙 카드를 공개합니다.");
                 }
                 return;
             }

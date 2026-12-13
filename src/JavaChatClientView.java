@@ -117,6 +117,7 @@ public class JavaChatClientView extends JFrame {
                 connected = false;
                 actionPending = false;
                 displayDeadline = 0;
+                gamePanel.closeHint();
                 gamePanel.setStatus("서버 연결이 종료되었습니다. 창을 닫고 다시 접속해 주세요.");
                 gamePanel.appendLog("서버 연결이 종료되었습니다.");
                 gamePanel.refresh();
@@ -335,6 +336,12 @@ public class JavaChatClientView extends JFrame {
                 if (used && !hintUsedThisTurn) actionPending = false;
                 hintUsedThisTurn = used;
                 break;
+            case "/HINT_RESULT":
+                String[] hint = line.split(" ", 3);
+                if (hint.length != 3 || !sameRoom(hint[1]) || ownPlayerId.isEmpty()) return;
+                gamePanel.appendLog("[힌트] " + hint[2]);
+                gamePanel.showHint(hint[2]);
+                break;
             case "/GUESS_RESULT":
                 if (p.length < 5 || !sameRoom(p[1])) return;
                 actionPending = false; selectedTarget = "";
@@ -371,7 +378,7 @@ public class JavaChatClientView extends JFrame {
                     else { gamePanel.setStatus(error); gamePanel.appendLog(error); }
                 }
                 break;
-            default: gamePanel.appendLog(line); break;
+            default: break; // 처리하지 않는 프로토콜은 채팅에 표시하지 않는다.
             }
         } catch (NumberFormatException e) {
             gamePanel.appendLog("응답의 숫자 형식을 확인할 수 없습니다: " + p[0]);
@@ -380,7 +387,7 @@ public class JavaChatClientView extends JFrame {
 
     private String hintErrorText(String code) {
         switch (code) {
-        case "BAD_FORMAT": return "사용법은 /HINT 카드ID입니다.";
+        case "BAD_FORMAT": return "힌트를 확인할 상대 카드를 선택해 주세요.";
         case "NOT_IN_ROOM": return "방에 입장한 뒤 사용할 수 있습니다.";
         case "GAME_NOT_STARTED": return "게임 시작 후 사용할 수 있습니다.";
         case "GAME_FINISHED": return "이미 종료된 판입니다.";
@@ -399,6 +406,7 @@ public class JavaChatClientView extends JFrame {
         switch (code) {
         case "ALREADY_IN_ROOM": return "이미 방에 입장해 있습니다.";
         case "BAD_FORMAT": return "입력한 내용을 확인해 주세요.";
+        case "UNKNOWN_COMMAND": return "사용할 수 없는 요청입니다. 입력 내용을 확인해 주세요.";
         case "ROOM_FULL": return "방의 정원이 찼습니다. 다른 방을 선택해 주세요.";
         case "ROOM_NOT_FOUND": return "해당 방이 없습니다. 방 목록을 다시 확인해 주세요.";
         case "GAME_IN_PROGRESS": return "게임 진행 중에는 사용할 수 없는 요청입니다.";
@@ -419,6 +427,7 @@ public class JavaChatClientView extends JFrame {
     }
 
     void resetGame() {
+        gamePanel.closeHint();
         players.clear(); cards.clear(); validSlots.clear();
         ownPlayerId = ""; turnPlayerId = ""; turnPhase = "NONE"; winnerId = "";
         deckDisplay.reset();

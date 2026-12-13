@@ -31,6 +31,10 @@ final class GameMessages {
         return "/HINT_STATE " + roomId + " " + hintCount + " " + (hintUsedThisTurn ? 1 : 0) + "\n";
     }
 
+    static String hintResult(String roomId, String hint) {
+        return "/HINT_RESULT " + roomId + " " + hint + "\n";
+    }
+
     static String turn(String roomId, String playerId, String phase) {
         return "/TURN " + roomId + " " + playerId + " " + phase + "\n";
     }
