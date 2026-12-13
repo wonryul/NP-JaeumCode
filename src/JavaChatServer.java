@@ -39,7 +39,8 @@ public class JavaChatServer extends JFrame {
 
     private final Vector<GameRoom> rooms = new Vector<>();
     private final ExecutorService lobbySender = Executors.newSingleThreadExecutor();
-    static final int ROOM_CAPACITY = 2; // 우선 2인 게임 기준
+    static final int MIN_PLAYERS = 2;
+    static final int ROOM_CAPACITY = 4;
     private final GameService gameService = new GameService(this, rooms);
 
     private int nextRoomNumber = 1;
@@ -566,6 +567,7 @@ public class JavaChatServer extends JFrame {
         public void ChangeReady(boolean isReady) {
             GameRoom room;
             int readyCount = 0;
+            int memberCount = 0;
             boolean allReady = false;
             boolean gameInProgress = false;
             String errorMessage = "";
@@ -579,13 +581,14 @@ public class JavaChatServer extends JFrame {
                     errorMessage = "[" + room.roomID + "] 게임 진행 중에는 준비 상태를 변경할 수 없습니다.\n";
                 } else {
                     ready = isReady;
+                    memberCount = room.roomMembers.size();
                     for (int i = 0; i < room.roomMembers.size(); i++) {
                         if (room.roomMembers.get(i).ready) {
                             readyCount++;
                         }
                     }
-                    allReady = room.roomMembers.size() == ROOM_CAPACITY
-                            && readyCount == ROOM_CAPACITY;
+                    allReady = memberCount >= MIN_PLAYERS && memberCount <= ROOM_CAPACITY
+                            && readyCount == memberCount;
                 }
             }
             if (!errorMessage.isEmpty()) {
@@ -603,7 +606,7 @@ public class JavaChatServer extends JFrame {
             } else {
                 message += "준비를 취소하셨습니다.";
             }
-            message += " (준비 " + readyCount + "/" + ROOM_CAPACITY + ")\n";
+            message += " (준비 " + readyCount + "/" + memberCount + ")\n";
             WriteRoom(room, message);
             WriteRoomState(room);
             if (allReady) {
@@ -625,18 +628,28 @@ public class JavaChatServer extends JFrame {
             }
             synchronized (leftRoom) {
                 boolean roomRemoved = false;
-                boolean gameStopped;
+                boolean gameStopped = false;
+                boolean leaveBlocked;
                 synchronized (rooms) {
                     if (currentRoom != leftRoom) return;
-                    gameStopped = "PLAYING".equals(leftRoom.gameState);
-                    leftRoom.roomMembers.removeElement(this);
-                    ready = false;
-                    currentRoom = null;
-                    leftRoom.ResetGameData();
-                    if (leftRoom.roomMembers.isEmpty()) {
-                        rooms.removeElement(leftRoom);
-                        roomRemoved = true;
+                    // 탈락자가 생겨도 이 판을 시작한 참가자 수로 퇴장을 제한한다.
+                    leaveBlocked = notifySelf && "PLAYING".equals(leftRoom.gameState)
+                            && leftRoom.gamePlayers.size() >= 3;
+                    if (!leaveBlocked) {
+                        gameStopped = "PLAYING".equals(leftRoom.gameState);
+                        leftRoom.roomMembers.removeElement(this);
+                        ready = false;
+                        currentRoom = null;
+                        leftRoom.ResetGameData();
+                        if (leftRoom.roomMembers.isEmpty()) {
+                            rooms.removeElement(leftRoom);
+                            roomRemoved = true;
+                        }
                     }
+                }
+                if (leaveBlocked) {
+                    WriteOne("/ERROR ROOM_LEAVE LEAVE_NOT_ALLOWED\n");
+                    return;
                 }
                 String message = "[" + leftRoom.roomID + "] " + UserName + "님이 "
                         + leftRoom.roomID + "에서 퇴장하셨습니다.";

@@ -25,7 +25,8 @@ public class JavaChatClientView extends JFrame {
     String turnPlayerId = "";
     String turnPhase = "NONE";
     String winnerId = "";
-    int capacity = 2;
+    int capacity = 4;
+    int gamePlayerCount;
     int initialCardCount = 6;
     final DeckDisplayState deckDisplay = new DeckDisplayState();
     boolean guessedCorrectly;
@@ -174,7 +175,11 @@ public class JavaChatClientView extends JFrame {
 
     public void requestClose() {
         if (connected && !roomId.isEmpty()) {
-            int result = JOptionPane.showConfirmDialog(this, "방을 나가고 접속을 종료할까요?",
+            String message = "방을 나가고 접속을 종료할까요?";
+            if (isRoomLeaveBlocked()) {
+                message = "접속을 종료하면 모든 참가자의 현재 판이 중단됩니다.\n접속을 종료할까요?";
+            }
+            int result = JOptionPane.showConfirmDialog(this, message,
                     "접속 종료", JOptionPane.YES_NO_OPTION);
             if (result != JOptionPane.YES_OPTION) return;
         }
@@ -212,7 +217,7 @@ public class JavaChatClientView extends JFrame {
                 if (!roomId.equals(p[1])) { resetGame(); gamePanel.clearChat(); }
                 roomId = p[1]; roomName = p[2]; roomState = "WAITING";
                 actionPending = false;
-                gamePanel.setStatus("입장했습니다. 두 명 모두 준비하면 자동으로 시작합니다.");
+                gamePanel.setStatus("입장했습니다. 2명 이상 참가하고 전원 준비하면 자동으로 시작합니다.");
                 break;
             case "/ROOM_STATE":
                 if (p.length < 6 || !sameRoom(p[1])) return;
@@ -252,6 +257,7 @@ public class JavaChatClientView extends JFrame {
             case "/GAME_START":
                 if (p.length < 5 || !sameRoom(p[1])) return;
                 resetGame(); ownPlayerId = p[2]; initialCardCount = Integer.parseInt(p[4]);
+                gamePlayerCount = Integer.parseInt(p[3]);
                 roomState = "PLAYING"; turnPhase = "PLACING_JOKERS";
                 gamePanel.setStatus("초기 카드 배치 중입니다. 조커를 선택한 뒤 넣을 위치를 눌러 주세요.");
                 break;
@@ -396,7 +402,9 @@ public class JavaChatClientView extends JFrame {
         case "ROOM_FULL": return "방의 정원이 찼습니다. 다른 방을 선택해 주세요.";
         case "ROOM_NOT_FOUND": return "해당 방이 없습니다. 방 목록을 다시 확인해 주세요.";
         case "GAME_IN_PROGRESS": return "게임 진행 중에는 사용할 수 없는 요청입니다.";
+        case "LEAVE_NOT_ALLOWED": return "3~4인으로 시작한 게임은 종료 후 방을 나갈 수 있습니다.";
         case "NOT_YOUR_TURN": return "본인의 차례에 사용할 수 있습니다.";
+        case "PLAYER_ELIMINATED": return "이번 판에서 탈락하여 게임 조작을 할 수 없습니다.";
         case "ALREADY_DRAWN": return "이번 차례에는 이미 카드를 뽑았습니다.";
         case "CORRECT_GUESS_REQUIRED": return "한 번 이상 추리에 성공한 뒤 턴을 종료할 수 있습니다.";
         case "TURN_EXPIRED": return "제한 시간이 끝났습니다. 서버의 다음 차례 안내를 기다려 주세요.";
@@ -418,6 +426,11 @@ public class JavaChatClientView extends JFrame {
         selectedTarget = ""; selectedPlacement = ""; selectedConsonant = ""; selectedSlot = -1;
         guessedCorrectly = false; actionPending = false;
         hintCount = 0; hintUsedThisTurn = false;
+        gamePlayerCount = 0;
+    }
+
+    boolean isRoomLeaveBlocked() {
+        return roomState.equals("PLAYING") && gamePlayerCount >= 3;
     }
 
     boolean isMyTurn() { return !ownPlayerId.isEmpty() && ownPlayerId.equals(turnPlayerId); }
