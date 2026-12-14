@@ -114,11 +114,14 @@ public class JavaChatClientView extends JFrame {
         @Override
         public void onDisconnected() {
             updateIfOpen(() -> {
+                boolean interrupted = roomState.equals("PLAYING") && !roomId.isEmpty();
                 connected = false;
                 actionPending = false;
                 displayDeadline = 0;
                 gamePanel.clearCardFlips();
                 gamePanel.closeHint();
+                gamePanel.resetEvents(false);
+                if (interrupted) gamePanel.showEvent(GameEventOverlay.Event.GAME_ABORT);
                 gamePanel.setStatus("서버 연결이 종료되었습니다. 창을 닫고 다시 접속해 주세요.");
                 gamePanel.appendLog("서버 연결이 종료되었습니다.");
                 gamePanel.refresh();
@@ -264,6 +267,7 @@ public class JavaChatClientView extends JFrame {
                 gamePlayerCount = Integer.parseInt(p[3]);
                 roomState = "PLAYING"; turnPhase = "PLACING_JOKERS";
                 gamePanel.setStatus("초기 카드 배치 중입니다. 조커를 선택한 뒤 넣을 위치를 눌러 주세요.");
+                gamePanel.showEvent(GameEventOverlay.Event.GAME_START);
                 break;
             case "/PLAYER":
                 if (p.length < 4 || !sameRoom(p[1])) return;
@@ -304,12 +308,15 @@ public class JavaChatClientView extends JFrame {
                 break;
             case "/TURN":
                 if (p.length < 4 || !sameRoom(p[1])) return;
+                boolean newTurn = !turnPlayerId.equals(p[2]);
+                if (newTurn) gamePanel.beginTurn();
                 if (!turnPlayerId.equals(p[2]) || !p[3].equals("WAIT_DRAW")) deckDisplay.selectedSlot = 0;
                 if (!turnPlayerId.equals(p[2]) || p[3].equals("WAIT_DRAW") || p[3].equals("GUESS_NO_DRAW")) {
                     guessedCorrectly = false; selectedTarget = "";
                     hintUsedThisTurn = false;
                 }
                 turnPlayerId = p[2]; turnPhase = p[3]; actionPending = false;
+                if (newTurn && isMyTurn()) gamePanel.showEvent(GameEventOverlay.Event.MY_TURN);
                 if (isMyTurn()) {
                     if (turnPhase.equals("WAIT_DRAW")) gamePanel.setStatus("내 차례입니다. 더미에서 카드 한 장을 선택한 뒤 카드 뽑기를 눌러 주세요.");
                     else if (turnPhase.equals("CHOOSE_PENALTY")) gamePanel.setStatus("추리에 실패했습니다. 공개할 내 카드 한 장을 선택해 주세요.");
@@ -351,7 +358,11 @@ public class JavaChatClientView extends JFrame {
             case "/GUESS_RESULT":
                 if (p.length < 5 || !sameRoom(p[1])) return;
                 actionPending = false; selectedTarget = "";
-                if (p[2].equals(ownPlayerId)) guessedCorrectly = p[4].equals("CORRECT");
+                if (p[2].equals(ownPlayerId)) {
+                    guessedCorrectly = p[4].equals("CORRECT");
+                    if (guessedCorrectly) gamePanel.showEvent(GameEventOverlay.Event.GUESS_SUCCESS);
+                    else gamePanel.showEvent(GameEventOverlay.Event.GUESS_FAILURE);
+                }
                 String result = "추리에 실패했습니다.";
                 if (p[4].equals("CORRECT")) result = "추리에 성공했습니다. 계속 추리하거나 턴을 종료할 수 있습니다.";
                 gamePanel.appendLog(playerName(p[2]) + "님이 " + result);
@@ -359,11 +370,22 @@ public class JavaChatClientView extends JFrame {
                 break;
             case "/PLAYER_ELIMINATED":
                 if (p.length < 3 || !sameRoom(p[1])) return;
-                for (ScreenPlayer player : players) if (player.id.equals(p[2])) player.eliminated = true;
+                for (ScreenPlayer player : players) {
+                    if (player.id.equals(p[2])) {
+                        if (!player.eliminated && player.id.equals(ownPlayerId)) {
+                            gamePanel.showEvent(GameEventOverlay.Event.ELIMINATED);
+                        }
+                        player.eliminated = true;
+                    }
+                }
                 break;
             case "/GAME_OVER":
                 if (p.length < 3 || !sameRoom(p[1])) return;
                 winnerId = p[2]; roomState = "FINISHED"; turnPhase = "TURN_FINISHED";
+                if (!ownPlayerId.isEmpty()) {
+                    if (ownPlayerId.equals(winnerId)) gamePanel.showEvent(GameEventOverlay.Event.YOU_WIN);
+                    else gamePanel.showEvent(GameEventOverlay.Event.YOU_LOSE);
+                }
                 displayDeadline = 0; actionPending = false;
                 gamePanel.setStatus("게임 종료 · " + playerName(winnerId) + "님 승리! 준비하기를 누르면 같은 방에서 다시 시작할 수 있습니다.");
                 gamePanel.appendLog("게임 종료: " + playerName(winnerId) + "님이 승리했습니다.");
@@ -371,10 +393,14 @@ public class JavaChatClientView extends JFrame {
             case "/GAME_ABORT":
                 if (p.length < 2 || !sameRoom(p[1])) return;
                 resetGame(); roomState = "WAITING";
+                gamePanel.showEvent(GameEventOverlay.Event.GAME_ABORT);
                 gamePanel.setStatus("참가자가 나가 게임이 중단되었습니다. 다시 준비할 수 있습니다.");
                 break;
             case "/TURN_TIMEOUT":
-                if (p.length >= 3 && sameRoom(p[1])) gamePanel.appendLog(playerName(p[2]) + "님의 제한 시간이 끝났습니다.");
+                if (p.length >= 3 && sameRoom(p[1])) {
+                    gamePanel.appendLog(playerName(p[2]) + "님의 제한 시간이 끝났습니다.");
+                    if (p[2].equals(ownPlayerId)) gamePanel.showEvent(GameEventOverlay.Event.TIME_OUT);
+                }
                 break;
             case "/ERROR":
                 actionPending = false;
@@ -437,6 +463,7 @@ public class JavaChatClientView extends JFrame {
     }
 
     private void resetGame(boolean finishLastFlip) {
+        gamePanel.resetEvents(finishLastFlip);
         if (finishLastFlip) gamePanel.finishCardFlips();
         else gamePanel.clearCardFlips();
         gamePanel.closeHint();

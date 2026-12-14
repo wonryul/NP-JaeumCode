@@ -60,6 +60,8 @@ public class GamePanel extends JPanel {
     private final DeckPilePanel deckPilePanel;
     private final JPanel board;
     private final Timer timer;
+    private final GameEventOverlay eventOverlay = new GameEventOverlay();
+    private boolean timeWarningShown;
     private final Timer flipTimer = new Timer(FLIP_FRAME_MS, e -> updateCardFlips());
     private final Map<String, CardFlip> cardFlips = new HashMap<>();
     private final List<JavaChatClientView.ScreenCard> finalHandCards = new ArrayList<>();
@@ -213,6 +215,7 @@ public class GamePanel extends JPanel {
         hintButton = imageButton("힌트", "HINT", 1360, 668, 398, 64, 26);
         readyOrEndTurnButton = imageButton("준비하기", "READY_OR_END_TURN", 1360, 744, 398, 64, 26);
         leaveButton = imageButton("방 나가기", "LEAVE_ROOM", 1360, 836, 398, 34, 17);
+        put(eventOverlay, 0, 0, 1774, 887);
         timer = new Timer(200, new ActionListener() {
             public void actionPerformed(ActionEvent e) { updateTime(); }
         });
@@ -336,7 +339,16 @@ public class GamePanel extends JPanel {
 
     public void clearChat() { chatArea.setText(""); }
 
-    public void stopTimer() { timer.stop(); clearCardFlips(); closeHint(); }
+    public void stopTimer() { timer.stop(); clearCardFlips(); closeHint(); eventOverlay.clearEvents(); }
+
+    void showEvent(GameEventOverlay.Event event) { eventOverlay.showEvent(event); }
+
+    void beginTurn() { timeWarningShown = false; eventOverlay.clearTimeWarning(); }
+
+    void resetEvents(boolean keepResult) {
+        timeWarningShown = false;
+        if (!keepResult || !eventOverlay.isResultVisible()) eventOverlay.clearEvents();
+    }
 
     private static class CardFlip {
         final String previousConsonant;
@@ -445,6 +457,13 @@ public class GamePanel extends JPanel {
         timeLabel.setText(seconds + "초");
         timeLabel.setForeground(GuiAssets.IVORY);
         if (seconds <= 10) timeLabel.setForeground(new Color(255, 148, 106));
+        if (!timeWarningShown && seconds > 0 && seconds <= 10
+                && client.connected && client.roomState.equals("PLAYING")
+                && client.isMyTurn() && client.timerPlayer.equals(client.turnPlayerId)
+                && !client.turnPhase.equals("PLACING_JOKERS")) {
+            timeWarningShown = true;
+            showEvent(GameEventOverlay.Event.TEN_SECONDS);
+        }
         // 표시만 줄인다. 시간 종료와 다음 차례 결정은 서버 응답을 기다린다.
     }
 
