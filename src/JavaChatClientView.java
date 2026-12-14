@@ -119,6 +119,7 @@ public class JavaChatClientView extends JFrame {
                 actionPending = false;
                 displayDeadline = 0;
                 gamePanel.clearCardFlips();
+                gamePanel.clearDrawPreview();
                 gamePanel.closeHint();
                 gamePanel.resetEvents(false);
                 if (interrupted) gamePanel.showEvent(GameEventOverlay.Event.GAME_ABORT);
@@ -282,12 +283,16 @@ public class JavaChatClientView extends JFrame {
                 int slot = Integer.parseInt(p[8]);
                 boolean open = p[6].equals("1");
                 ScreenCard card = findCard(p[3]);
-                if (card == null) { card = new ScreenCard(); card.id = p[3]; cards.add(card); }
+                boolean newCard = card == null;
+                if (newCard) { card = new ScreenCard(); card.id = p[3]; cards.add(card); }
                 else if (!card.open && open) gamePanel.startCardFlip(card.id, card.consonant);
                 card.owner = p[2]; card.color = p[4]; card.consonant = p[5];
                 card.open = open; card.place = p[7]; card.slot = slot;
                 // 같은 ID를 갱신하므로 DRAWN/UNPLACED에서 HAND로 옮겨도 중복 카드가 생기지 않는다.
-                if (card.owner.equals(ownPlayerId) && card.place.equals("DRAWN")) selectedPlacement = card.id;
+                if (card.owner.equals(ownPlayerId) && card.place.equals("DRAWN")) {
+                    selectedPlacement = card.id;
+                    if (newCard && !open) gamePanel.showDrawPreview(card);
+                }
                 if (card.id.equals(selectedPlacement) && card.place.equals("HAND")) {
                     selectedPlacement = ""; validSlots.clear(); selectedSlot = -1;
                 }
@@ -387,6 +392,7 @@ public class JavaChatClientView extends JFrame {
                     else gamePanel.showEvent(GameEventOverlay.Event.YOU_LOSE);
                 }
                 displayDeadline = 0; actionPending = false;
+                gamePanel.clearDrawPreview();
                 gamePanel.setStatus("게임 종료 · " + playerName(winnerId) + "님 승리! 준비하기를 누르면 같은 방에서 다시 시작할 수 있습니다.");
                 gamePanel.appendLog("게임 종료: " + playerName(winnerId) + "님이 승리했습니다.");
                 break;
@@ -464,6 +470,7 @@ public class JavaChatClientView extends JFrame {
 
     private void resetGame(boolean finishLastFlip) {
         gamePanel.resetEvents(finishLastFlip);
+        gamePanel.clearDrawPreview();
         if (finishLastFlip) gamePanel.finishCardFlips();
         else gamePanel.clearCardFlips();
         gamePanel.closeHint();
