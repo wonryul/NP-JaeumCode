@@ -117,6 +117,7 @@ public class JavaChatClientView extends JFrame {
                 connected = false;
                 actionPending = false;
                 displayDeadline = 0;
+                gamePanel.clearCardFlips();
                 gamePanel.closeHint();
                 gamePanel.setStatus("서버 연결이 종료되었습니다. 창을 닫고 다시 접속해 주세요.");
                 gamePanel.appendLog("서버 연결이 종료되었습니다.");
@@ -223,7 +224,9 @@ public class JavaChatClientView extends JFrame {
             case "/ROOM_STATE":
                 if (p.length < 6 || !sameRoom(p[1])) return;
                 roomName = p[2]; capacity = Integer.parseInt(p[4]);
-                if (p[5].equals("WAITING") && !roomState.equals("WAITING")) resetGame();
+                if (p[5].equals("WAITING") && !roomState.equals("WAITING")) {
+                    resetGame(roomState.equals("FINISHED"));
+                }
                 roomState = p[5]; incomingMembers.clear();
                 break;
             case "/ROOM_MEMBER":
@@ -272,10 +275,13 @@ public class JavaChatClientView extends JFrame {
                 break;
             case "/CARD":
                 if (p.length < 9 || !sameRoom(p[1])) return;
+                int slot = Integer.parseInt(p[8]);
+                boolean open = p[6].equals("1");
                 ScreenCard card = findCard(p[3]);
                 if (card == null) { card = new ScreenCard(); card.id = p[3]; cards.add(card); }
+                else if (!card.open && open) gamePanel.startCardFlip(card.id, card.consonant);
                 card.owner = p[2]; card.color = p[4]; card.consonant = p[5];
-                card.open = p[6].equals("1"); card.place = p[7]; card.slot = Integer.parseInt(p[8]);
+                card.open = open; card.place = p[7]; card.slot = slot;
                 // 같은 ID를 갱신하므로 DRAWN/UNPLACED에서 HAND로 옮겨도 중복 카드가 생기지 않는다.
                 if (card.owner.equals(ownPlayerId) && card.place.equals("DRAWN")) selectedPlacement = card.id;
                 if (card.id.equals(selectedPlacement) && card.place.equals("HAND")) {
@@ -427,6 +433,12 @@ public class JavaChatClientView extends JFrame {
     }
 
     void resetGame() {
+        resetGame(false);
+    }
+
+    private void resetGame(boolean finishLastFlip) {
+        if (finishLastFlip) gamePanel.finishCardFlips();
+        else gamePanel.clearCardFlips();
         gamePanel.closeHint();
         players.clear(); cards.clear(); validSlots.clear();
         ownPlayerId = ""; turnPlayerId = ""; turnPhase = "NONE"; winnerId = "";

@@ -9,8 +9,12 @@ import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Vector;
+import java.util.concurrent.TimeUnit;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -36,6 +40,8 @@ public class GamePanel extends JPanel {
     private static final int CARDS_PER_ROW = 8;
     private static final int CARD_AREA_WIDTH = 624;
     private static final int CARD_AREA_HEIGHT = 172;
+    private static final int FLIP_FRAME_MS = 16;
+    private static final long FLIP_DURATION_NANOS = TimeUnit.MILLISECONDS.toNanos(380);
     private final JButton drawButton;
     private final JButton guessOrRevealButton;
     private final JButton hintButton;
@@ -54,6 +60,9 @@ public class GamePanel extends JPanel {
     private final DeckPilePanel deckPilePanel;
     private final JPanel board;
     private final Timer timer;
+    private final Timer flipTimer = new Timer(FLIP_FRAME_MS, e -> updateCardFlips());
+    private final Map<String, CardFlip> cardFlips = new HashMap<>();
+    private final List<JavaChatClientView.ScreenCard> finalHandCards = new ArrayList<>();
     private JDialog hintDialog;
     private final Myaction listener = new Myaction();
 
@@ -327,7 +336,52 @@ public class GamePanel extends JPanel {
 
     public void clearChat() { chatArea.setText(""); }
 
-    public void stopTimer() { timer.stop(); closeHint(); }
+    public void stopTimer() { timer.stop(); clearCardFlips(); closeHint(); }
+
+    private static class CardFlip {
+        final String previousConsonant;
+        final long startedAt = System.nanoTime();
+        JButton button;
+
+        CardFlip(String previousConsonant) {
+            this.previousConsonant = previousConsonant;
+        }
+
+        double progress(long now) {
+            return Math.min(1.0, (now - startedAt) / (double) FLIP_DURATION_NANOS);
+        }
+    }
+
+    void startCardFlip(String cardId, String previousConsonant) {
+        cardFlips.put(cardId, new CardFlip(previousConsonant));
+        flipTimer.start();
+    }
+
+    private void updateCardFlips() {
+        long now = System.nanoTime();
+        cardFlips.values().removeIf(flip -> {
+            if (flip.button != null) flip.button.repaint();
+            return flip.progress(now) >= 1.0;
+        });
+        if (!cardFlips.isEmpty()) return;
+
+        flipTimer.stop();
+        if (!finalHandCards.isEmpty()) {
+            finalHandCards.clear();
+            refresh();
+        }
+    }
+
+    void finishCardFlips() {
+        // 대기 상태로 즉시 돌아가도 마지막 공개가 끝날 때까지 손패 그림만 유지한다.
+        if (!cardFlips.isEmpty()) finalHandCards.addAll(client.cards);
+    }
+
+    void clearCardFlips() {
+        flipTimer.stop();
+        cardFlips.clear();
+        finalHandCards.clear();
+    }
 
     public void showHint(String hint) {
         closeHint();
@@ -540,7 +594,8 @@ public class GamePanel extends JPanel {
 
     private Vector<JavaChatClientView.ScreenCard> handFor(String id) {
         Vector<JavaChatClientView.ScreenCard> hand = new Vector<>();
-        for (JavaChatClientView.ScreenCard card : client.cards) {
+        List<JavaChatClientView.ScreenCard> cards = finalHandCards.isEmpty() ? client.cards : finalHandCards;
+        for (JavaChatClientView.ScreenCard card : cards) {
             if (!card.owner.equals(id) || !card.place.equals("HAND")) continue;
             int index = 0;
             while (index < hand.size() && hand.get(index).slot <= card.slot) index++;
@@ -697,6 +752,9 @@ public class GamePanel extends JPanel {
             this.card = card;
             setContentAreaFilled(false); setBorderPainted(false); setFocusPainted(false);
             if (card != null) {
+                // 버튼이 다시 만들어져도 시작 시각은 유지하고 다시 그릴 대상만 바꾼다.
+                CardFlip flip = cardFlips.get(card.id);
+                if (flip != null) flip.button = this;
                 setActionCommand("CARD " + card.id); addActionListener(listener);
                 setToolTipText("카드를 선택합니다.");
             } else setEnabled(false);
@@ -705,6 +763,20 @@ public class GamePanel extends JPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth(); int h = getHeight();
+            String text = card == null ? "?" : card.consonant;
+            boolean showOpen = card != null && card.open;
+            CardFlip flip = card == null ? null : cardFlips.get(card.id);
+            if (flip != null) {
+                double progress = flip.progress(System.nanoTime());
+                // 버튼의 위치와 크기는 그대로 두고 카드 전체를 중앙 기준으로 그린다.
+                double widthScale = Math.max(1.0 / w, Math.abs(Math.cos(Math.PI * progress)));
+                g2.translate(w * (1 - widthScale) / 2, 0);
+                g2.scale(widthScale, 1);
+                if (progress < 0.5) {
+                    text = flip.previousConsonant;
+                    showOpen = false;
+                }
+            }
             Color textColor = GuiAssets.INK;
             if (card == null) {
                 g2.setColor(new Color(128, 111, 89));
@@ -715,15 +787,13 @@ public class GamePanel extends JPanel {
                 if (card.color.equals("BLACK")) { image = GuiAssets.BLACK_CARD; textColor = GuiAssets.IVORY; }
                 g2.drawImage(image, 0, 0, w, h, null);
             }
-            String text = "?";
-            if (card != null) text = card.consonant;
             if (text.equals("JOKER")) text = "★";
             g2.setFont(GuiAssets.font(Math.max(16, w * 48 / 100), true));
             g2.setColor(textColor);
             int tw = g2.getFontMetrics().stringWidth(text);
             int ty = (h + g2.getFontMetrics().getAscent()) / 2 - px(3);
             g2.drawString(text, (w - tw) / 2, ty);
-            if (card != null && card.open) {
+            if (showOpen) {
                 g2.setColor(new Color(194, 115, 24));
                 g2.setStroke(new BasicStroke(px(2)));
                 g2.drawRoundRect(1, 1, w - 3, h - 3, px(8), px(8));
