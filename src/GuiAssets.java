@@ -72,7 +72,7 @@ public class GuiAssets {
         }
     }
 
-    private static BufferedImage load(String name) {
+    static BufferedImage load(String name) {
         try {
             URL resource = GuiAssets.class.getResource("/images/" + name);
             if (resource != null) return ImageIO.read(resource);
