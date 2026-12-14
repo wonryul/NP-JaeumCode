@@ -1,3 +1,4 @@
+import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -5,6 +6,7 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.FlowLayout;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
@@ -40,8 +42,19 @@ public class GamePanel extends JPanel {
     private static final int CARDS_PER_ROW = 8;
     private static final int CARD_AREA_WIDTH = 624;
     private static final int CARD_AREA_HEIGHT = 172;
-    private static final int FLIP_FRAME_MS = 16;
+    private static final int CARD_FRAME_MS = 16;
     private static final long FLIP_DURATION_NANOS = TimeUnit.MILLISECONDS.toNanos(380);
+    private static final int PREVIEW_WIDTH = 144;
+    private static final int PREVIEW_HEIGHT = 225;
+    private static final int PREVIEW_SHADOW_RADIUS = 22;
+    private static final int PREVIEW_SHADOW_OFFSET = 3;
+    private static final double PREVIEW_CENTER_X = 0.38;
+    private static final double PREVIEW_CENTER_Y = 0.385;
+    private static final double PREVIEW_START_SCALE = 0.92;
+    private static final int PREVIEW_FADE_IN_MS = 150;
+    private static final int PREVIEW_HOLD_MS = 700;
+    private static final int PREVIEW_FADE_OUT_MS = 200;
+    private static final int PREVIEW_FADE_OUT_START_MS = PREVIEW_FADE_IN_MS + PREVIEW_HOLD_MS;
     private final JButton drawButton;
     private final JButton guessOrRevealButton;
     private final JButton hintButton;
@@ -62,9 +75,13 @@ public class GamePanel extends JPanel {
     private final Timer timer;
     private final GameEventOverlay eventOverlay = new GameEventOverlay();
     private boolean timeWarningShown;
-    private final Timer flipTimer = new Timer(FLIP_FRAME_MS, e -> updateCardFlips());
+    private final Timer flipTimer = new Timer(CARD_FRAME_MS, e -> updateCardFlips());
     private final Map<String, CardFlip> cardFlips = new HashMap<>();
     private final List<JavaChatClientView.ScreenCard> finalHandCards = new ArrayList<>();
+    private final Timer previewTimer = new Timer(CARD_FRAME_MS, e -> updateDrawPreview());
+    private BufferedImage drawPreview;
+    private long previewStartedAt;
+    private double previewElapsedMs;
     private JDialog hintDialog;
     private final Myaction listener = new Myaction();
 
@@ -339,7 +356,13 @@ public class GamePanel extends JPanel {
 
     public void clearChat() { chatArea.setText(""); }
 
-    public void stopTimer() { timer.stop(); clearCardFlips(); closeHint(); eventOverlay.clearEvents(); }
+    public void stopTimer() {
+        timer.stop();
+        clearCardFlips();
+        clearDrawPreview();
+        closeHint();
+        eventOverlay.clearEvents();
+    }
 
     void showEvent(GameEventOverlay.Event event) { eventOverlay.showEvent(event); }
 
@@ -393,6 +416,88 @@ public class GamePanel extends JPanel {
         flipTimer.stop();
         cardFlips.clear();
         finalHandCards.clear();
+    }
+
+    void showDrawPreview(JavaChatClientView.ScreenCard card) {
+        // 이후 공개나 손패 삽입과 관계없이 뽑은 순간의 카드 앞면만 표시한다.
+        int w = px(PREVIEW_WIDTH), h = px(PREVIEW_HEIGHT);
+        int radius = px(PREVIEW_SHADOW_RADIUS), offset = px(PREVIEW_SHADOW_OFFSET);
+        int padding = radius + offset;
+        drawPreview = new BufferedImage(w + 2 * padding, h + 2 * padding, BufferedImage.TYPE_INT_ARGB_PRE);
+        Graphics2D g = drawPreview.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.translate(padding, padding);
+        // 카드에서 멀어질수록 옅어지는 그림자를 앞면과 함께 한 번만 그려 둔다.
+        g.setComposite(AlphaComposite.Src);
+        for (int i = radius; i > 0; i--) {
+            double strength = (radius - i + 1.0) / radius;
+            int arc = px(16) + 2 * i;
+            g.setColor(new Color(35, 16, 5, (int)(116 * strength * strength)));
+            g.fillRoundRect(-i, offset - i, w + 2 * i, h + 2 * i, arc, arc);
+        }
+        g.setComposite(AlphaComposite.SrcOver);
+        drawCardFace(g, card, card.consonant, w, h, true);
+        g.dispose();
+        previewStartedAt = System.nanoTime();
+        previewElapsedMs = 0;
+        previewTimer.start();
+    }
+
+    private Rectangle previewBounds() {
+        int w = drawPreview.getWidth(), h = drawPreview.getHeight();
+        int x = (int)Math.round(getWidth() * PREVIEW_CENTER_X - w / 2.0);
+        int y = (int)Math.round(getHeight() * PREVIEW_CENTER_Y - h / 2.0);
+        return new Rectangle(x, y, w, h);
+    }
+
+    private void updateDrawPreview() {
+        boolean entering = previewElapsedMs < PREVIEW_FADE_IN_MS;
+        previewElapsedMs = (System.nanoTime() - previewStartedAt) / 1_000_000.0;
+        if (previewElapsedMs >= PREVIEW_FADE_OUT_START_MS + PREVIEW_FADE_OUT_MS) {
+            clearDrawPreview();
+        } else if (entering || previewElapsedMs >= PREVIEW_FADE_OUT_START_MS) {
+            // 유지 구간에는 같은 그림을 반복해서 갱신하지 않는다.
+            repaint(previewBounds());
+        }
+    }
+
+    void clearDrawPreview() {
+        previewTimer.stop();
+        if (drawPreview != null) {
+            repaint(previewBounds());
+            drawPreview = null;
+        }
+    }
+
+    // 아래쪽 버튼만 다시 그리는 경우에도 확대 카드가 가려지지 않게 한다.
+    @Override
+    protected boolean isPaintingOrigin() { return drawPreview != null; }
+
+    @Override
+    protected void paintChildren(Graphics g) {
+        super.paintChildren(g);
+        if (drawPreview == null) return;
+
+        double alpha = 1, zoom = 1;
+        if (previewElapsedMs < PREVIEW_FADE_IN_MS) {
+            double t = 1 - previewElapsedMs / PREVIEW_FADE_IN_MS;
+            alpha = 1 - t * t;
+            zoom = PREVIEW_START_SCALE + (1 - PREVIEW_START_SCALE) * alpha;
+        } else if (previewElapsedMs > PREVIEW_FADE_OUT_START_MS) {
+            double t = (previewElapsedMs - PREVIEW_FADE_OUT_START_MS) / PREVIEW_FADE_OUT_MS;
+            alpha = 1 - t * t;
+        }
+
+        Rectangle bounds = previewBounds();
+        Graphics2D g2 = (Graphics2D)g.create();
+        g2.setComposite(AlphaComposite.SrcOver.derive((float)alpha));
+        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g2.translate(bounds.getCenterX(), bounds.getCenterY());
+        g2.scale(zoom, zoom);
+        g2.translate(-bounds.width / 2.0, -bounds.height / 2.0);
+        g2.drawImage(drawPreview, 0, 0, null);
+        g2.dispose();
     }
 
     public void showHint(String hint) {
@@ -764,6 +869,33 @@ public class GamePanel extends JPanel {
         }
     }
 
+    // 카드 이미지와 글자만 그린다. 공개 표시와 선택 테두리는 버튼에서 덧그린다.
+    private void drawCardFace(Graphics2D g, JavaChatClientView.ScreenCard card, String text,
+            int w, int h, boolean preview) {
+        Color textColor = GuiAssets.IVORY;
+        if (card == null) {
+            g.setColor(new Color(128, 111, 89));
+            g.fillRoundRect(1, 1, w - 2, h - 2, px(8), px(8));
+        } else {
+            boolean black = card.color.equals("BLACK");
+            g.drawImage(black ? GuiAssets.BLACK_CARD : GuiAssets.WHITE_CARD, 0, 0, w, h, null);
+            if (!black) textColor = GuiAssets.INK;
+        }
+        if (text.equals("JOKER")) text = "★";
+        g.setFont(GuiAssets.font(Math.max(16, w * 48 / 100), true));
+        g.setColor(textColor);
+        if (preview) {
+            // 확대 카드에는 자음과 별 모양의 실제 글자 영역을 중앙에 맞춘다.
+            Rectangle glyph = g.getFont().createGlyphVector(g.getFontRenderContext(), text)
+                    .getPixelBounds(null, 0, 0);
+            g.drawString(text, (w - glyph.width) / 2 - glyph.x, (h - glyph.height) / 2 - glyph.y);
+        } else {
+            int tw = g.getFontMetrics().stringWidth(text);
+            int ty = (h + g.getFontMetrics().getAscent()) / 2 - px(3);
+            g.drawString(text, (w - tw) / 2, ty);
+        }
+    }
+
     class CardButton extends JButton {
         private static final long serialVersionUID = 1L;
         private final JavaChatClientView.ScreenCard card;
@@ -796,23 +928,9 @@ public class GamePanel extends JPanel {
                     showOpen = false;
                 }
             }
-            Color textColor = GuiAssets.INK;
-            if (card == null) {
-                g2.setColor(new Color(128, 111, 89));
-                g2.fillRoundRect(1, 1, w - 2, h - 2, px(8), px(8));
-                textColor = GuiAssets.IVORY;
-            } else {
-                BufferedImage image = GuiAssets.WHITE_CARD;
-                if (card.color.equals("BLACK")) { image = GuiAssets.BLACK_CARD; textColor = GuiAssets.IVORY; }
-                g2.drawImage(image, 0, 0, w, h, null);
-            }
-            if (text.equals("JOKER")) text = "★";
-            g2.setFont(GuiAssets.font(Math.max(16, w * 48 / 100), true));
-            g2.setColor(textColor);
-            int tw = g2.getFontMetrics().stringWidth(text);
-            int ty = (h + g2.getFontMetrics().getAscent()) / 2 - px(3);
-            g2.drawString(text, (w - tw) / 2, ty);
+            drawCardFace(g2, card, text, w, h, false);
             if (showOpen) {
+                Color textColor = g2.getColor();
                 g2.setColor(new Color(194, 115, 24));
                 g2.setStroke(new BasicStroke(px(2)));
                 g2.drawRoundRect(1, 1, w - 3, h - 3, px(8), px(8));
