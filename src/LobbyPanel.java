@@ -31,7 +31,6 @@ public class LobbyPanel extends JPanel {
     private final JLabel statusLabel;
     private final JLabel profileStatus;
     private final JButton createButton;
-    private final JButton refreshButton;
     private final JButton sendButton;
     private final JTextArea chatArea;
     private final JTextField chatInput;
@@ -56,11 +55,7 @@ public class LobbyPanel extends JPanel {
         close.addActionListener(listener);
         put(close, 1690, 18, 50, 50);
 
-        refreshButton = new ImageButton("", GuiAssets.LOBBY_REFRESH, GuiAssets.LOBBY_DISABLED, true);
-        refreshButton.setActionCommand("REFRESH");
-        refreshButton.setToolTipText("방 목록 새로고침");
-        refreshButton.addActionListener(listener);
-        put(refreshButton, 49, 130, 64, 64);
+        put(new SoundButton(client.gamePanel.gameSounds), 49, 130, 64, 64);
         createButton = goldButton("+ 방 만들기", "CREATE", 25);
         put(createButton, 140, 132, 230, 60);
         roomCount = label("전체 0개", 23, GuiAssets.INK, SwingConstants.RIGHT);
@@ -254,7 +249,6 @@ public class LobbyPanel extends JPanel {
     public void refreshControls() {
         boolean available = client.connected && client.roomId.isEmpty();
         createButton.setEnabled(available && !client.actionPending);
-        refreshButton.setEnabled(available);
         chatInput.setEnabled(available);
         sendButton.setEnabled(available);
         profileStatus.setText("서버 접속 중");
@@ -327,13 +321,11 @@ public class LobbyPanel extends JPanel {
 
     class Myaction implements ActionListener {
         public void actionPerformed(ActionEvent e) {
+            if (e.getSource() instanceof JButton) client.gamePanel.gameSounds.click(false);
             String command = e.getActionCommand();
             if (command.equals("CLOSE")) { client.requestClose(); return; }
             if (!client.connected || !client.roomId.isEmpty()) return;
-            if (command.equals("REFRESH")) {
-                setStatus("");
-                client.requestRoomList();
-            } else if (command.equals("CREATE")) {
+            if (command.equals("CREATE")) {
                 String name = JOptionPane.showInputDialog(LobbyPanel.this, "방 이름을 입력해 주세요.",
                         "방 만들기", JOptionPane.PLAIN_MESSAGE);
                 if (name == null) return;

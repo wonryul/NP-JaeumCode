@@ -116,6 +116,7 @@ public class JavaChatClientView extends JFrame {
             updateIfOpen(() -> {
                 boolean interrupted = roomState.equals("PLAYING") && !roomId.isEmpty();
                 connected = false;
+                gamePanel.gameSounds.setMusic(null);
                 actionPending = false;
                 displayDeadline = 0;
                 gamePanel.clearCardFlips();
@@ -153,6 +154,7 @@ public class JavaChatClientView extends JFrame {
     }
 
     private void refreshScreen() {
+        if (connected) gamePanel.gameSounds.setMusic(roomId.isEmpty() ? GameSounds.Sound.LOBBY : GameSounds.Sound.ROOM);
         if (roomId.isEmpty()) {
             if (getContentPane() != lobbyPanel) {
                 setContentPane(lobbyPanel);
@@ -362,6 +364,12 @@ public class JavaChatClientView extends JFrame {
                 break;
             case "/GUESS_RESULT":
                 if (p.length < 5 || !sameRoom(p[1])) return;
+                boolean finalGuess = p.length >= 6 && p[5].equals("FINAL");
+                if (finalGuess) gamePanel.waitForGameResult();
+                else if (p[4].equals("CORRECT")) {
+                    ScreenCard revealed = findCard(p[3]);
+                    if (revealed != null && revealed.open) gamePanel.playGuessReveal(revealed.id);
+                }
                 actionPending = false; selectedTarget = "";
                 if (p[2].equals(ownPlayerId)) {
                     guessedCorrectly = p[4].equals("CORRECT");
@@ -375,6 +383,7 @@ public class JavaChatClientView extends JFrame {
                 break;
             case "/PLAYER_ELIMINATED":
                 if (p.length < 3 || !sameRoom(p[1])) return;
+                if (p.length >= 4 && p[3].equals("FINAL")) gamePanel.waitForGameResult();
                 for (ScreenPlayer player : players) {
                     if (player.id.equals(p[2])) {
                         if (!player.eliminated && player.id.equals(ownPlayerId)) {
