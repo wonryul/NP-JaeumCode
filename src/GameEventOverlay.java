@@ -44,6 +44,7 @@ public class GameEventOverlay extends JComponent {
         }
     }
 
+    private final GameSounds sounds;
     private Event current;
     private long startedAt;
     private final Vector<Event> pending = new Vector<>();
@@ -51,7 +52,10 @@ public class GameEventOverlay extends JComponent {
         public void actionPerformed(ActionEvent e) { updateAnimation(); }
     });
 
-    public GameEventOverlay() {
+    public GameEventOverlay() { this(null); }
+
+    GameEventOverlay(GameSounds sounds) {
+        this.sounds = sounds;
         setOpaque(false);
         setFocusable(false);
         setVisible(false);
@@ -75,6 +79,7 @@ public class GameEventOverlay extends JComponent {
     private void begin(Event event) {
         event.image();
         current = event;
+        if (sounds != null) sounds.playEvent(event);
         startedAt = System.nanoTime();
         setVisible(true);
         animation.start();

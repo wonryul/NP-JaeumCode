@@ -565,13 +565,27 @@ final class GameService {
     // 정답 카드 공개 또는 오답에 따른 단계 변경을 처리한 뒤 결과를 통지한다.
     private void OnGuessResolved(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer player,
             Card target, boolean correct) {
-        server.WriteRoom(room, "/GUESS_RESULT " + room.id() + " " + player.playerId + " "
-                + target.getCardId() + " " + (correct ? "CORRECT" : "INCORRECT") + "\n");
+        String result = "/GUESS_RESULT " + room.id() + " " + player.playerId + " "
+                + target.getCardId() + " " + (correct ? "CORRECT" : "INCORRECT");
+        if (FindOnlySurvivor(room) != null) result += " FINAL";
+        server.WriteRoom(room, result + "\n");
     }
 
     private void AnnounceElimination(JavaChatServer.GameRoom room, JavaChatServer.GamePlayer player, long gameId) {
-        server.WriteRoom(room, "/PLAYER_ELIMINATED " + room.id() + " " + player.playerId + "\n");
+        String result = "/PLAYER_ELIMINATED " + room.id() + " " + player.playerId;
+        if (FindOnlySurvivor(room) != null) result += " FINAL";
+        server.WriteRoom(room, result + "\n");
         FinishGameIfOneSurvivor(room, gameId);
+    }
+
+    private JavaChatServer.GamePlayer FindOnlySurvivor(JavaChatServer.GameRoom room) {
+        JavaChatServer.GamePlayer survivor = null;
+        for (JavaChatServer.GamePlayer player : room.gamePlayers) {
+            if (player.eliminated) continue;
+            if (survivor != null) return null;
+            survivor = player;
+        }
+        return survivor;
     }
 
     // 방 잠금 상태에서, 마지막 카드와 해당 결과를 보낸 뒤 승자를 확정한다.
@@ -579,12 +593,7 @@ final class GameService {
         String winnerId;
         synchronized (roomsLock) {
             if (room.gameId != gameId || !server.hasRoom(room) || !"PLAYING".equals(room.gameState)) return;
-            JavaChatServer.GamePlayer survivor = null;
-            for (JavaChatServer.GamePlayer player : room.gamePlayers) {
-                if (player.eliminated) continue;
-                if (survivor != null) return;
-                survivor = player;
-            }
+            JavaChatServer.GamePlayer survivor = FindOnlySurvivor(room);
             if (survivor == null) return;
 
             room.cancelTurnTimeout();

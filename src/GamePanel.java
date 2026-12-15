@@ -73,7 +73,9 @@ public class GamePanel extends JPanel {
     private final DeckPilePanel deckPilePanel;
     private final JPanel board;
     private final Timer timer;
-    private final GameEventOverlay eventOverlay = new GameEventOverlay();
+    final GameSounds gameSounds = new GameSounds();
+    private final GameEventOverlay eventOverlay = new GameEventOverlay(gameSounds);
+    private boolean turnSoundFinished;
     private boolean timeWarningShown;
     private final Timer flipTimer = new Timer(CARD_FRAME_MS, e -> updateCardFlips());
     private final Map<String, CardFlip> cardFlips = new HashMap<>();
@@ -149,6 +151,7 @@ public class GamePanel extends JPanel {
         skin(GuiAssets.LOBBY_ROW, 222, 621, 92, 36);
         deckLabel = label("—", 222, 621, 92, 36, 23, GuiAssets.GOLD);
         deckPilePanel = new DeckPilePanel(client.deckDisplay, scale, slot -> {
+            gameSounds.click(true);
             client.deckDisplay.selectedSlot = slot;
             refreshActions();
         });
@@ -191,8 +194,7 @@ public class GamePanel extends JPanel {
         roomLabel = label("방 대기", 1370, 22, 160, 44, 20, GuiAssets.IVORY);
         put(new StatusIcon(false), 1565, 31, 30, 28);
         countLabel = label("0 / 2", 1598, 22, 86, 44, 20, GuiAssets.IVORY);
-        JButton close = clearButton("×", "CLOSE", 1710, 20, 48, 48);
-        close.setToolTipText("접속 종료");
+        put(new SoundButton(gameSounds), 1710, 20, 48, 48);
         skin(GuiAssets.LOBBY_ROW, 1360, 90, 398, 60);
         label("▶  현재 턴", 1372, 100, 146, 40, 21, GuiAssets.GOLD);
         turnLabel = label("대기 중", 1520, 100, 225, 40, 22, GuiAssets.GOLD);
@@ -362,14 +364,30 @@ public class GamePanel extends JPanel {
         clearDrawPreview();
         closeHint();
         eventOverlay.clearEvents();
+        gameSounds.close();
     }
 
-    void showEvent(GameEventOverlay.Event event) { eventOverlay.showEvent(event); }
+    void showEvent(GameEventOverlay.Event event) {
+        if (event == GameEventOverlay.Event.TIME_OUT || event == GameEventOverlay.Event.ELIMINATED
+                || event == GameEventOverlay.Event.YOU_WIN || event == GameEventOverlay.Event.YOU_LOSE
+                || event == GameEventOverlay.Event.GAME_ABORT) {
+            turnSoundFinished = true;
+            gameSounds.stopTimer();
+        }
+        eventOverlay.showEvent(event);
+    }
 
-    void beginTurn() { timeWarningShown = false; eventOverlay.clearTimeWarning(); }
+    void beginTurn() {
+        timeWarningShown = false;
+        turnSoundFinished = false;
+        gameSounds.stopTimer();
+        eventOverlay.clearTimeWarning();
+    }
 
     void resetEvents(boolean keepResult) {
         timeWarningShown = false;
+        turnSoundFinished = false;
+        gameSounds.reset(keepResult && eventOverlay.isResultVisible());
         if (!keepResult || !eventOverlay.isResultVisible()) eventOverlay.clearEvents();
     }
 
@@ -377,6 +395,7 @@ public class GamePanel extends JPanel {
         final String previousConsonant;
         final long startedAt = System.nanoTime();
         JButton button;
+        boolean revealSoundPlayed;
 
         CardFlip(String previousConsonant) {
             this.previousConsonant = previousConsonant;
@@ -390,6 +409,18 @@ public class GamePanel extends JPanel {
     void startCardFlip(String cardId, String previousConsonant) {
         cardFlips.put(cardId, new CardFlip(previousConsonant));
         flipTimer.start();
+    }
+
+    void playGuessReveal(String cardId) {
+        CardFlip flip = cardFlips.get(cardId);
+        if (flip == null || flip.revealSoundPlayed) return;
+        flip.revealSoundPlayed = true;
+        gameSounds.playFlip();
+    }
+
+    void waitForGameResult() {
+        turnSoundFinished = true;
+        gameSounds.waitForGameResult();
     }
 
     private void updateCardFlips() {
@@ -419,6 +450,7 @@ public class GamePanel extends JPanel {
     }
 
     void showDrawPreview(JavaChatClientView.ScreenCard card) {
+        gameSounds.playDraw();
         // 이후 공개나 손패 삽입과 관계없이 뽑은 순간의 카드 앞면만 표시한다.
         int w = px(PREVIEW_WIDTH), h = px(PREVIEW_HEIGHT);
         int radius = px(PREVIEW_SHADOW_RADIUS), offset = px(PREVIEW_SHADOW_OFFSET);
@@ -533,6 +565,7 @@ public class GamePanel extends JPanel {
         confirm.setPreferredSize(new Dimension(px(130), px(42)));
         confirm.addActionListener(new ActionListener() {
             public void actionPerformed(ActionEvent e) {
+                gameSounds.click(false);
                 if (hintDialog == dialog) closeHint();
             }
         });
@@ -556,13 +589,21 @@ public class GamePanel extends JPanel {
     }
 
     private void updateTime() {
-        if (client.displayDeadline == 0) { timeLabel.setText("—"); return; }
+        if (client.displayDeadline == 0) {
+            timeLabel.setText("—");
+            gameSounds.updateTimer(false);
+            return;
+        }
         long nanos = Math.max(0, client.displayDeadline - System.nanoTime());
         long seconds = (nanos + 999_999_999L) / 1_000_000_000L;
         timeLabel.setText(seconds + "초");
         timeLabel.setForeground(GuiAssets.IVORY);
         if (seconds <= 10) timeLabel.setForeground(new Color(255, 148, 106));
-        if (!timeWarningShown && seconds > 0 && seconds <= 10
+        boolean liveTurn = client.connected && client.roomState.equals("PLAYING") && client.isMyTurn()
+                && client.timerPlayer.equals(client.turnPlayerId) && !turnSoundFinished
+                && !client.turnPhase.equals("PLACING_JOKERS");
+        gameSounds.updateTimer(liveTurn && seconds > 0 && seconds <= 10);
+        if (!timeWarningShown && !turnSoundFinished && seconds > 0 && seconds <= 10
                 && client.connected && client.roomState.equals("PLAYING")
                 && client.isMyTurn() && client.timerPlayer.equals(client.turnPlayerId)
                 && !client.turnPhase.equals("PLACING_JOKERS")) {
@@ -819,7 +860,10 @@ public class GamePanel extends JPanel {
     class Myaction implements ActionListener {
         public void actionPerformed(ActionEvent e) {
             String command = e.getActionCommand();
-            if (command.equals("CLOSE")) { client.requestClose(); return; }
+            if (e.getSource() instanceof JButton) {
+                gameSounds.click(command.startsWith("CARD ") || command.startsWith("LETTER ")
+                        || command.startsWith("SLOT "));
+            }
             if (!client.connected) return;
             if (command.equals("CHAT")) {
                 String text = chatInput.getText().trim();
